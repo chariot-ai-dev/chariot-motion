@@ -1,6 +1,7 @@
 // wc_grid_test: the wheelchair's stop on the grid through trajplan::grid_limit (the planner's, reused).
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #include "test/check.hh"
@@ -10,6 +11,16 @@
 using namespace wc;
 
 namespace {
+// the box under test: the file the build names (//wc:safety_limits)
+const SafetyLimits& box_() {
+    static const SafetyLimits l = [] {
+        SafetyLimits x; std::string why; const char* f = std::getenv("SAFETY_LIMITS");
+        if (!load_safety_limits(f ? f : "", &x, &why)) { std::printf("no limits: %s\n", why.c_str()); std::exit(2); }
+        std::printf("limits: front %.3f rear %.3f side %.3f (%s)\n", x.front, x.rear, x.side, f);
+        return x;
+    }();
+    return l;
+}
 nina_control::Trajectory straight(double len = 8, double v = 0.8) {
     TrajGenParams tp; tp.profile = "straight"; tp.v_cruise = v; tp.s_stop = 100; tp.accel = 5;
     TrajGen g(tp); g.anchor({0, 0, 0});
@@ -40,11 +51,11 @@ TEST(box_ahead_stops_min_gap_before_it) {
     GridParams p; auto tr = straight();
     const double len = std::hypot(tr.points.back().x - tr.points.front().x, 0);
     CHECK(len > 4.0);                                               // 6 s at 0.8 m/s
-    const auto g = grid_stop(tr, box(3.0, 3.4, -0.2, 0.2), p);       // an obstacle 3.0 m ahead of base_link
+    const auto g = grid_stop(tr, box(3.0, 3.4, -0.2, 0.2), box_(), p);       // an obstacle 3.0 m ahead of base_link
     CHECK(g.stop);
-    // the front (0.75 ahead of base_link) touches it with base_link at ~2.25; the stop: 0.6 m before = ~1.65
-    CHECK_NEAR(g.s_obstacle, 3.0, 0.15);
-    CHECK_NEAR(g.s_stop, 3.0 - p.ego_front - p.min_gap, 0.15);
+    CHECK_NEAR(g.s_obstacle, 3.0, 0.01);                            // the near face itself, not 1.0 m off
+    CHECK_NEAR(g.s_stop, 3.0 - box_().front - p.min_gap, 0.01);
+    CHECK(g.s_stop + box_().front < 3.0);                           // the box ends before the obstacle
     CHECK(v_at_s(tr, g.s_stop + 0.1) < 0.05);                      // standing at the stop
     CHECK(v_at_s(tr, 0.2) > 0.6);                                   // still moving well before it
     for (size_t i = 1; i < tr.points.size(); ++i)                    // the cap decelerates at <= decel
@@ -57,11 +68,11 @@ TEST(box_ahead_stops_min_gap_before_it) {
 
 TEST(phantom_and_off_path_cells_do_not_stop) {
     GridParams p;
-    { auto tr = straight(); CHECK(!grid_stop(tr, {{3.05, 0.05}}, p).stop); }               // one phantom cell
-    { auto tr = straight(); CHECK(!grid_stop(tr, box(2.0, 3.0, p.ego_half_width + p.lat_margin + 0.1, 1.2), p).stop); }   // beside the path
-    { auto tr = straight(); CHECK(!grid_stop(tr, box(9.0, 9.5, -0.2, 0.2), p).stop); }     // beyond the range
-    { auto tr = straight(); const double e = p.ego_half_width + p.lat_margin - 0.08;          // inside width + margin
-      CHECK(grid_stop(tr, box(2.0, 3.0, e, 1.0), p).stop); }
+    { auto tr = straight(); CHECK(!grid_stop(tr, {{3.05, 0.05}}, box_(), p).stop); }               // one phantom cell
+    { auto tr = straight(); CHECK(!grid_stop(tr, box(2.0, 3.0, box_().side + 0.1, 1.2), box_(), p).stop); }   // beside the path
+    { auto tr = straight(); CHECK(!grid_stop(tr, box(9.0, 9.5, -0.2, 0.2), box_(), p).stop); }     // beyond the range
+    { auto tr = straight(); const double e = box_().side - 0.08;                       // reaches into the box
+      CHECK(grid_stop(tr, box(2.0, 3.0, e, 1.0), box_(), p).stop); }
 }
 
 TEST(curved_path_stops_on_its_obstacle) {
@@ -71,25 +82,50 @@ TEST(curved_path_stops_on_its_obstacle) {
     auto tr = gen.plan(1.0, 1);
     const auto q = gen.path_at(3.0);                                   // an obstacle ON the arc, ~2 m further
     GridParams p;
-    const auto g = grid_stop(tr, box(q.x - 0.2, q.x + 0.2, q.y - 0.2, q.y + 0.2), p);
-    CHECK(g.stop); CHECK(g.s_stop > 0.3 && g.s_stop < 2.0);
+    const auto g = grid_stop(tr, box(q.x - 0.2, q.x + 0.2, q.y - 0.2, q.y + 0.2), box_(), p);
+    CHECK(g.stop); CHECK(g.s_stop < 2.0 - 0.2 - box_().front);   // before it, on the arc too
 }
 
 TEST(near_obstacle_stops_now) {
-    // an obstacle 0.3 m in front of the chair's front: the chair must stand (s_stop 0). grid_limit (566e656) reads
-    // hits within ego_front / 2 as clear: the near-zone guard stops it
-    GridParams p; auto tr = straight();
-    const auto g = grid_stop(tr, box(p.ego_front + 0.3, p.ego_front + 0.7, -0.2, 0.2), p);
-    CHECK(g.stop); CHECK(g.s_stop < 0.05);
-    for (const auto& pt : tr.points) CHECK(pt.velocity == 0);
-    if (g.near_guard) std::printf("  (stopped by the near-zone guard: grid_limit still reads near hits as clear)\n");
-    // ... and at the stop point itself (front min_gap before the box): still standing, never released
-    auto tr2 = straight();
-    const auto g2 = grid_stop(tr2, box(p.ego_front + p.min_gap, p.ego_front + p.min_gap + 0.4, -0.2, 0.2), p);
-    CHECK(g2.stop); CHECK(g2.s_stop < 0.15);                            // at its stop point: stands (grid_limit or the guard)
-    // a box behind the chair or beside the near zone never triggers the guard
-    auto tr3 = straight(); CHECK(!grid_stop(tr3, box(-1.0, -0.3, -0.2, 0.2), p).stop);
-    auto tr4 = straight(); CHECK(!grid_stop(tr4, box(0.8, 1.4, 0.6, 1.0), p).stop);
+    const auto& l = box_(); GridParams p;
+    // nearer than min_gap to the box, at the stop point itself, and at every distance down to inside the box
+    for (double d = p.min_gap; d >= -(l.front - l.body_front); d -= 0.05) {
+        auto tr = straight();
+        const auto g = grid_stop(tr, box(l.front + d, l.front + d + 0.4, -0.2, 0.2), l, p);
+        CHECK(g.stop); CHECK(g.s_stop < 0.01);
+        for (const auto& pt : tr.points) CHECK(pt.velocity < 0.05);      // below it WcControl stands
+    }
+}
+
+TEST(an_obstacle_inside_the_box_stands_the_chair_on_every_side) {
+    const auto& l = box_(); GridParams p;
+    const double yb = 0.5 * (l.side + l.body_side), xr = 0.5 * (l.rear + l.body_rear);
+    const std::vector<std::vector<trajplan::GridCell>> sides = {
+        {{0.1, yb}, {0.2, yb}, {0.3, yb}}, {{0.1, -yb}, {0.2, -yb}, {0.3, -yb}}, {{-xr, -0.1}, {-xr, 0.0}, {-xr, 0.1}}};
+    for (const auto& c : sides) {
+        auto tr = straight(); const auto g = grid_stop(tr, c, l, p);
+        CHECK(g.stop); CHECK(g.s_stop < 0.01); CHECK(tr.points[5].velocity == 0);
+    }
+    // outside the box behind and beside: nothing in the way of a straight path
+    auto t3 = straight(); CHECK(!grid_stop(t3, box(-l.rear - 1.0, -l.rear - 0.1, -0.2, 0.2), l, p).stop);
+    auto t4 = straight(); CHECK(!grid_stop(t4, box(0.8, 1.4, l.side + 0.1, l.side + 0.5), l, p).stop);
+}
+
+TEST(limits_are_read_or_refused) {
+    SafetyLimits l; std::string why;
+    CHECK(!load_safety_limits("no-such-file.json", &l, &why)); CHECK(!l.valid()); CHECK(!why.empty());
+    CHECK(!SafetyLimits{}.valid());
+    const std::string f = std::string(std::getenv("TEST_TMPDIR") ? std::getenv("TEST_TMPDIR") : ".") + "/l.json";
+    auto refused = [&](const char* text) {
+        { FILE* o = std::fopen(f.c_str(), "w"); std::fputs(text, o); std::fclose(o); }
+        why.clear(); const bool r = !load_safety_limits(f, &l, &why); return r && !l.valid() && !why.empty();
+    };
+    CHECK(refused("")); CHECK(refused("{}"));
+    CHECK(refused(R"({"frame":"base_link","driving":{"front_m":1,"rear_m":1},"margin_m":{"over_outline":{"front":0.1,"rear":0.1,"side":0.1}}})"));
+    CHECK(refused(R"({"frame":"front bumper","driving":{"front_m":1,"rear_m":1,"side_m":1},"margin_m":{"over_outline":{"front":0.1,"rear":0.1,"side":0.1}}})"));
+    CHECK(refused(R"({"frame":"base_link","driving":{"front_m":950,"rear_m":250,"side_m":450},"margin_m":{"over_outline":{"front":100,"rear":90,"side":130}}})"));
+    CHECK(refused(R"({"frame":"base_link","driving":{"front_m":1,"rear_m":1,"side_m":1},"margin_m":{"over_outline":{"front":-0.1,"rear":0.1,"side":0.1}}})"));
+    CHECK(refused(R"({"frame":"base_link","driving":{"front_m":"1","rear_m":1,"side_m":1},"margin_m":{"over_outline":{"front":0.1,"rear":0.1,"side":0.1}}})"));
 }
 
 TEST(grid_memory_persistence_and_map_frame) {

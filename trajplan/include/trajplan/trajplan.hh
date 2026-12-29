@@ -121,6 +121,10 @@ struct ObstacleParams {
     double static_range = 20.0;       // m: static objects beyond this from the ego are ignored (seen boxes are trusted within it)
     double grid_range = 35.0;         // m: occupied grid cells beyond this from the ego are ignored (grid_limit)
     int grid_min_cells = 3;           // cells inside the ego's swept box that make it a stop (one phantom does not)
+    // Cells under the ego as it stands are its own body, not obstacles. The body, when it is SMALLER than the box swept
+    // above (a safety box): only cells that lie wholly inside the body are ignored, the rest of the box stops the ego.
+    // < 0: the body is ego_front / ego_rear / ego_half_width.
+    double body_front = -1, body_rear = -1, body_half_width = -1;
     double grid_cell_half = 0.2;      // m: half a grid cell (road 0.40 m; wc 0.05): a cell's near face, not its centre
     double hard_gap = 1.0;            // m: the HARD cap behind an object (a line: 0, at the line)
     double decel_max = 4.0;           // m/s^2, the IDM's hardest (the OCP's bound)
@@ -151,7 +155,7 @@ struct GridCell { double x = 0, y = 0; };
 
 // The grid as a static obstacle: the ego's footprint (front ego_front, rear ego_rear, half width + lat_margin)
 // walked along the path; at the first point where it holds >= op.grid_min_cells cells (within op.grid_range of the
-// path's start; none over the ego's own footprint as it stands), ONE STATIC PathObstacle (id `id`) whose s_rear is
+// path's start; none over the ego's own body as it stands, ObstacleParams::body_*), ONE STATIC PathObstacle (id `id`) whose s_rear is
 // the nearest of those cells' near faces along the path, measured from the rear axle at the path's start, CLAMPED to
 // >= 0: a hit is never reported clear, however near (the IDM then holds; an obstacle at the bumper = gap <= 0).
 // False only when no point of the path within range holds the cells.

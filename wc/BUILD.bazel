@@ -19,21 +19,34 @@ cc_test(
     deps = [":wc_core"],
 )
 
-# NOT USABLE in this commit, so not built by default: it corrects for a rear overhang that this planner no longer
-# reports, and stops the chair behind the obstacle's near face (wc_grid_test fails). The next commit mends it.
+# The file with the chair's safety box. The chariot master sets this flag to its generated safety_limits.json; alone,
+# this repository tests with round numbers that are not the chair's.
+label_flag(
+    name = "safety_limits",
+    build_setting_default = "testdata/fixture_limits.json",
+)
+
+cc_library(
+    name = "safety_limits_lib",
+    srcs = ["safety_limits.cc"],
+    hdrs = ["safety_limits.hh"],
+    copts = COPTS,
+    deps = ["@pero_theia//third_party:nlohmann_json"],
+)
+
 cc_library(
     name = "wc_grid",
     srcs = ["wc_grid.cc"],
     hdrs = ["wc_grid.hh"],
     copts = COPTS,
-    tags = ["manual"],
-    deps = ["//control", "//trajplan:obstacles"],
+    deps = [":safety_limits_lib", "//control", "//trajplan:obstacles"],
 )
 
 cc_test(
     name = "wc_grid_test",
     srcs = ["wc_grid_test.cc", "//test:check.hh"],
     copts = COPTS,
-    tags = ["manual"],
+    data = [":safety_limits"],
+    env = {"SAFETY_LIMITS": "$(rootpath :safety_limits)"},
     deps = [":wc_core", ":wc_grid"],
 )

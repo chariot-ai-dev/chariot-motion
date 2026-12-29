@@ -52,7 +52,8 @@ std::vector<trajplan::GridCell> GridMemory::cells() const {
     return out;
 }
 
-GridStop grid_stop(nina_control::Trajectory& tr, const std::vector<trajplan::GridCell>& cells, const GridParams& p) {
+GridStop grid_stop(nina_control::Trajectory& tr, const std::vector<trajplan::GridCell>& cells,
+                   const SafetyLimits& box, const GridParams& p) {
     GridStop g; g.cells = int(cells.size());
     if (tr.points.size() < 2 || cells.empty()) return g;
     // the trajectory as the planner's reference: positions along the path, ~0.05 m apart
@@ -69,36 +70,18 @@ GridStop grid_stop(nina_control::Trajectory& tr, const std::vector<trajplan::Gri
         ref.pts.push_back({pt.x, pt.y, pt.heading, pt.curvature, q, 10.0, 0});
     }
     if (ref.pts.size() < 2) return g;
-    trajplan::ObstacleParams op;
-    op.ego_front = p.ego_front; op.ego_half_width = p.ego_half_width; op.lat_margin = p.lat_margin;
+    trajplan::ObstacleParams op;                            // its defaults are a car's: every size is set here
+    op.ego_front = box.front; op.ego_rear = box.rear; op.ego_half_width = box.side; op.lat_margin = 0;
+    op.body_front = box.body_front; op.body_rear = box.body_rear; op.body_half_width = box.body_side;
+    op.grid_cell_half = 0.5 * kBin;
     op.min_gap = p.min_gap; op.grid_range = p.range; op.grid_min_cells = p.min_cells;
     trajplan::PathObstacle ob{};
-    if (!trajplan::grid_limit(ref, cells, op, &ob)) {
-        // The NEAR-ZONE GUARD: obstacle cells between the chair's front and min_gap + 0.3 m beyond it (within the
-        // half width + margin) = stand now. grid_limit (566e656) reports hits within ego_front / 2 as clear, which
-        // lifted the stop exactly at the stop point (SITL: the chair drove into the box); kept after the upstream
-        // fix as defence in depth. Not a second planner: one box in front of the chair, at its current pose.
-        const auto& p0 = tr.points.front();
-        const double c = std::cos(p0.heading), sn = std::sin(p0.heading), reach = p.ego_front + p.min_gap + 0.3;
-        int n = 0;
-        for (const auto& cell : cells) {
-            const double dx = cell.x - p0.x, dy = cell.y - p0.y;
-            const double lx = dx * c + dy * sn, ly = -dx * sn + dy * c;
-            if (lx > p.ego_front && lx <= reach && std::fabs(ly) <= p.ego_half_width + p.lat_margin) ++n;
-        }
-        if (n < p.min_cells) return g;
-        g.stop = true; g.near_guard = true; g.s_obstacle = 0; g.s_stop = 0;
-        for (auto& pt : tr.points) { pt.velocity = 0; pt.acceleration = 0; }
-        return g;
-    }
+    if (!trajplan::grid_limit(ref, cells, op, &ob)) return g;
+    // s_rear is the obstacle's near face from base_link along the path. Planner 566e656 reported it 1.0 m short (a car's
+    // rear overhang); 08b041f does not, so nothing is corrected here.
     g.stop = true;
-    // grid_limit (566e656) reports s_rear = s_hit + ego_front - 1.0, where s_hit is the path position of base_link
-    // at which the swept footprint first holds the cells (the front touches them) and 1.0 m is its hard-coded car
-    // rear overhang (asked to become ObstacleParams::ego_rear). The chair stops its base_link min_gap before s_hit.
-    constexpr double kUpstreamRearOverhang = 1.0;
-    const double s_hit = ob.s_rear - p.ego_front + kUpstreamRearOverhang;
-    g.s_obstacle = s_hit + p.ego_front;                     // the obstacle's near edge from base_link
-    g.s_stop = std::max(0.0, s_hit - p.min_gap);
+    g.s_obstacle = ob.s_rear;
+    g.s_stop = std::max(0.0, ob.s_rear - box.front - p.min_gap);
     for (size_t i = 0; i < tr.points.size(); ++i) {
         const double room = g.s_stop - s_of[i];
         const double vcap = room <= 0 ? 0.0 : std::sqrt(2 * p.decel * room);

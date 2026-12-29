@@ -3,7 +3,7 @@
 //   GridMemory  occupied cells in the MAP frame (each SPR frame placed at its capture pose), k-of-n persistence
 //               on 0.10 m bins: one phantom frame does not stop the chair, a standing obstacle stays
 //   EgoHistory  the chair's pose by CLOCK_REALTIME (EgoState.wall_ns) for the frames' capture times
-//   grid_stop() the trajectory -> trajplan::Reference -> grid_limit (the chair's footprint) -> the cap
+//   grid_stop() the trajectory -> trajplan::Reference -> grid_limit (the safety box) -> the cap
 #pragma once
 #include <cmath>
 #include <cstdint>
@@ -13,14 +13,13 @@
 
 #include "nina_control/nina_control.hh"
 #include "trajplan/trajplan.hh"
+#include "wc/safety_limits.hh"
 
 namespace wc {
 
+// The size of the chair is not here: it comes from SafetyLimits.
 struct GridParams {
-    double ego_front = 0.80;       // m, the rear drive-axle midpoint (base_link) -> the front (chair geometry v3)
-    double ego_half_width = 0.32;  // m
-    double lat_margin = 0.12;      // m
-    double min_gap = 0.6;          // m, front -> obstacle at the stop
+    double min_gap = 0.6;          // m, the safety box's front -> the obstacle at the stop
     double decel = 0.7;            // m/s^2, the cap's deceleration (a seated person)
     double range = 8.0;            // m
     int min_cells = 3;             // cells in the swept box that make a stop
@@ -52,13 +51,14 @@ private:
 
 struct GridStop {
     bool stop = false;
-    double s_obstacle = 0;     // m along the path from base_link: the obstacle's near edge (the front touches it)
-    double s_stop = 0;         // base_link's stop position along the path: front min_gap before the obstacle (>= 0)
+    double s_obstacle = 0;     // m along the path from base_link: the obstacle's near face
+    double s_stop = 0;         // base_link's stop position along the path (>= 0): the box min_gap before the obstacle
     int cells = 0;             // persistent cells considered
-    bool near_guard = false;   // stopped by the near-zone guard (an obstacle right in front), not by grid_limit
 };
 
-// Caps tr's velocities so the chair stops min_gap before the first grid obstacle on its path.
-GridStop grid_stop(nina_control::Trajectory& tr, const std::vector<trajplan::GridCell>& cells, const GridParams& p);
+// Caps tr's velocities so that the front of the safety box stops min_gap before the first obstacle that the box, swept
+// along the path, would touch. An obstacle already inside the box means: stand.
+GridStop grid_stop(nina_control::Trajectory& tr, const std::vector<trajplan::GridCell>& cells, const SafetyLimits& box,
+                   const GridParams& p);
 
 }  // namespace wc

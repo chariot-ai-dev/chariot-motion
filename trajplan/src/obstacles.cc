@@ -64,12 +64,19 @@ bool grid_limit(const Reference& ref, const std::vector<GridCell>& cells, const 
     const double c0 = std::cos(r0.heading), s0 = std::sin(r0.heading);
     const double ex = r0.x + fo * c0, ey = r0.y + fo * s0;
     // the cells in range and not under the ego as it stands (the ego cannot stand on an obstacle)
+    const bool body = op.body_front >= 0 && op.body_rear >= 0 && op.body_half_width >= 0;
     std::vector<GridCell> near;
     for (const auto& g : cells) {
         const double dx = g.x - r0.x, dy = g.y - r0.y;
         if (dx * dx + dy * dy > op.grid_range * op.grid_range) continue;
-        const double lx = (g.x - ex) * c0 + (g.y - ey) * s0, ly = -(g.x - ex) * s0 + (g.y - ey) * c0;
-        if (std::fabs(lx) <= fl && std::fabs(ly) <= op.ego_half_width) continue;
+        if (body) {
+            // from the rear axle; the whole cell must be inside
+            const double bx = dx * c0 + dy * s0, by = -dx * s0 + dy * c0, h = op.grid_cell_half;
+            if (bx + h <= op.body_front && bx - h >= -op.body_rear && std::fabs(by) + h <= op.body_half_width) continue;
+        } else {
+            const double lx = (g.x - ex) * c0 + (g.y - ey) * s0, ly = -(g.x - ex) * s0 + (g.y - ey) * c0;
+            if (std::fabs(lx) <= fl && std::fabs(ly) <= op.ego_half_width) continue;
+        }
         near.push_back(g);
     }
     if (static_cast<int>(near.size()) < op.grid_min_cells) return false;

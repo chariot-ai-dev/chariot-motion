@@ -76,6 +76,21 @@ int main() {
         // beside the chair's corridor (|y| > 0.45 + half a cell): clear
         EXPECT(!grid_limit(wref, block(1.2, 1.6, 0.55, 0.9, 0.1), wc, &w), "chair: a box beside the corridor is clear");
     }
+    // A safety box larger than the body: a cell between the two stops the ego where it stands, in front, beside and
+    // behind; a cell of the body itself does not.
+    {
+        ObstacleParams b;
+        b.ego_front = 1.0; b.ego_rear = 0.4; b.ego_half_width = 0.5; b.lat_margin = 0;
+        b.body_front = 0.8; b.body_rear = 0.2; b.body_half_width = 0.3;
+        b.grid_cell_half = 0.05; b.grid_range = 8.0; b.grid_min_cells = 1;
+        const Reference wref = straight(4.0, 0.05);
+        PathObstacle w{};
+        for (const GridCell c : {GridCell{0.9, 0.0}, GridCell{0.4, 0.4}, GridCell{0.4, -0.4}, GridCell{-0.3, 0.0}})
+            EXPECT(grid_limit(wref, {c}, b, &w) && w.s_rear <= b.ego_front, "a cell at (%.1f, %.1f) in the box stops (s_rear %.2f)", c.x, c.y, w.s_rear);
+        EXPECT(!grid_limit(wref, {{0.4, 0.0}, {0.0, 0.2}, {0.7, -0.2}}, b, &w), "cells of the body are ignored");
+        b.body_front = -1;                                   // no body given: the old rule, the box itself is the body
+        EXPECT(!grid_limit(wref, {{0.9, 0.0}}, b, &w), "without a body the box is ignored");
+    }
     std::printf(fails ? "grid_limit_test: %d FAILED\n" : "grid_limit_test: OK\n", fails);
     return fails ? 1 : 0;
 }
