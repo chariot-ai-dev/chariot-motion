@@ -23,6 +23,8 @@ bool chair_obstacle(int cls, int band) {
         default: return false;                                          // UNKNOWN, FLOOR, RAMP
     }
 }
+// the size of one chunk of the stream `spr` in system/wc/package.art: the transport hands a chunk over without its size
+constexpr uint32_t kSprPool = 262144;
 ::ara::rds::Chunk to_rds(const ::ara::spr::frame::ChunkRef& c) {
     ::ara::rds::Chunk r; r.data = c.data; r.size = c.size; r.handle = c.handle; return r;
 }
@@ -52,7 +54,7 @@ void WcTraj::init(WcTrajState& s) {
             std::fprintf(stderr, "[%s] NO SAFETY LIMITS, the chair will not drive: %s\n", kNodeName, why.c_str());
         s.reader = std::make_unique<::ara::rds::StreamReader>(rds_streams::make_spr_reader());
         s.pairer = std::make_unique<::ara::spr::frame::Pairer>(
-            1, [&s](::ara::spr::frame::Part& p) { s.reader->Release(to_rds(p.c)); });
+            1, [&s](::ara::spr::frame::Part& p) { s.reader->Release(to_rds(p.c)); }, 1000000000ull, kSprPool);
         if (s.reader->Connect() == ::ara::rds::RdsError::OK)
             s.reader->OnData([this, &s] { if (!s.pending.exchange(true)) ::theia::runtime::post_info(*this, "rds"); });
         pg_join<SprFrameHeader>();
@@ -65,11 +67,11 @@ void WcTraj::init(WcTrajState& s) {
 namespace {
 // every paired SPR frame: its occupied obstacle cells (base_link) into the grid memory at its capture pose
 void pump_spr(WcTrajState& s) {
-    s.pairer->pump(::ara::spr::wire::now_ns(), [&s](const auto& h, const auto& parts) {
-        ::ara::spr::frame::View v;
-        if (!::ara::spr::frame::check_frame(h, parts, &v).empty() || !v.has(2)) return;
+    s.pairer->pump(::ara::spr::wire::now_ns(), [&s](const auto& h, const auto&, const ::ara::spr::frame::Delivery& d) {
+        const ::ara::spr::frame::View& v = d.view;             // of the checked frame
+        if (!v.has(2)) return false;
         ::wc::EgoSample pose;
-        if (!s.history.at(h.stamp_ns, &pose)) { ++s.spr_no_pose; return; }
+        if (!s.history.at(h.stamp_ns, &pose)) { ++s.spr_no_pose; return false; }
         std::vector<std::pair<float, float>> cells;
         const bool band = v.has(4);
         for (uint32_t iy = 0; iy < v.height; ++iy)
@@ -81,6 +83,7 @@ void pump_spr(WcTrajState& s) {
             }
         s.grid->add_frame(cells, pose);
         ++s.spr_frames;
+        return true;
     });
 }
 }  // namespace

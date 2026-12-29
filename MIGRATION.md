@@ -41,6 +41,6 @@ imported file differs unless the section says so.
 |---|---|
 | Source | chariot_ws, `main`, `7a03231`, path `packages/wc` (`system/wc`, `src/impl`) |
 | Moved | `WcTraj`, `WcCtrl`, `WcArbiter`; the generated code is made new with the artheia of the locked Theia |
-| Changed | No edge to chariot-vehicle. The grid's frame reader is chariot-spatial's `spr` instead of a copy; the version of the master lock (`683ae62`), whose later versions have another interface. A class value the reader does not know counts as its conservative class. The parameters `ego_front`, `ego_half_width` and `lat_margin` are gone: the size comes from the file in `limits_file`, and without a valid one a drive with the grid stop is refused |
+| Changed | No edge to chariot-vehicle. The grid's frame reader is chariot-spatial's `spr` instead of a copy; at or after `b702982`, whose interface differs from earlier versions. A class value the reader does not know counts as its conservative class. The parameters `ego_front`, `ego_half_width` and `lat_margin` are gone: the size comes from the file in `limits_file`, and without a valid one a drive with the grid stop is refused |
 | Left behind | the daemon's `main`, the rigs, the scripts and the SITL suites: compositions belong to the master |
 | Not checked | the nodes were compiled, not run |
