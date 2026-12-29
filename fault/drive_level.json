@@ -1,0 +1,12 @@
+{
+  "status": "FIRST VALUES for the drive test. Chosen, not measured and not calculated",
+  "camera": {"max_age_ms": 500, "max_lost": 1, "half_view_deg": 60.0},
+  "map": {"max_age_ms": 600, "refused_defensive": 3},
+  "odometry": {"max_age_ms": 300},
+  "arbiter": {"max_age_ms": 1500},
+  "link": {"max_age_ms": 1500},
+  "trajectory": {"slow_after_ms": 300, "max_age_ms": 1000},
+  "command": {"max_age_ms": 200},
+  "defensive": {"speed_mps": 0.3, "gap_m": 1.0},
+  "normal_again_after_ms": 3000
+}

@@ -230,6 +230,7 @@ struct ArbiterParams {
     uint64_t arm_timeout_ms = 30000;     // ArduPilot's pre-arm checks may need time
     uint64_t arm_retry_ms = 2000;
     uint64_t drive_lost_ms = 400;        // AUTO but the connector is not driving
+    uint64_t proposal_max_age_ms = 200;  // from the pose it was computed from (25 Hz: five missing)
 };
 
 class Arbiter {
@@ -239,6 +240,18 @@ public:
     Mode mode() const { return mode_; }
     const std::string& reason() const { return reason_; }
     bool forward() const { return mode_ == Mode::AUTO; }
+
+    // The gate. One proposal of the controller, `made` = the monotonic time of the pose it was computed from. true:
+    // forward it. Never an old one, never one out of order (a restarted controller needs a new engage), never one
+    // without a living trajectory: that ends the drive.
+    bool on_proposal(uint32_t seq, uint32_t stale, uint64_t made, uint64_t now) {
+        if (mode_ != Mode::AUTO) return false;
+        if (stale >= 2) { acts_.clear(); acts_.push_back(MavAct::DISENGAGE); set(Mode::MANUAL, "no living trajectory"); return false; }
+        if (made > now + 50 || now > made + p_.proposal_max_age_ms || (have_seq_ && seq <= last_seq_)) { ++dropped_; return false; }
+        have_seq_ = true; last_seq_ = seq;
+        return true;
+    }
+    uint64_t dropped() const { return dropped_; }
 
     // "" = accepted, otherwise why not
     std::string request(Req r, uint64_t now) {
@@ -272,6 +285,7 @@ public:
                 acts_.clear();
                 if (mode_ == Mode::OVERRIDE) acts_.push_back(MavAct::RELEASE);
                 set(Mode::ENGAGING, "engage requested");
+                have_seq_ = false;
                 phase_ = Phase::START; phase_ms_ = now; engage_ms_ = now; last_arm_ms_ = 0;
                 return "";
         }
@@ -282,8 +296,21 @@ public:
     void on_health(mav::Link link, mav::Drive drive, uint64_t now) {
         link_ = link; drive_ = drive; health_ms_ = now; have_health_ = true;
     }
-    void on_state(uint32_t rover_mode, bool armed, bool ekf_ok, uint64_t) {
+    // `made`: the report's own time. The controller's state wins: out of GUIDED or disarmed is the end of the drive,
+    // also when the connector's event about it was lost. (A report of a connector that has no link yet says nothing.)
+    void on_state(uint32_t rover_mode, bool armed, bool ekf_ok, uint64_t made, mav::Link link = mav::Link::UP) {
         rover_mode_ = rover_mode; armed_ = armed; ekf_ok_ = ekf_ok;
+        state_ms_ = made; have_state_ = true;
+        if (mode_ == Mode::AUTO && link == mav::Link::UP && made > auto_ms_) {
+            if (rover_mode != mav::GUIDED) yield("controller left GUIDED");
+            else if (!armed) yield("controller disarmed");
+        }
+    }
+    // The controller's messages in words. It has no other report of its parking brake in system.mavlink. Text can be
+    // lost or change, so this only ever ENDS a drive; the change of mode that comes with the brake is what counts.
+    void on_statustext(const std::string& text) {
+        const bool ours = mode_ == Mode::AUTO || mode_ == Mode::ENGAGING;
+        if (ours && (text.rfind("Parking brake ON", 0) == 0 || text.rfind("Parking brake set", 0) == 0)) yield("parking brake");
     }
     void on_event(mav::Ev e, uint64_t now) {
         using mav::Ev;
@@ -330,6 +357,7 @@ public:
             acts_.push_back(MavAct::ESTOP); estop_sent_ms_ = now;
         }
         if (mode_ == Mode::AUTO) {
+            if (have_state_ && now > std::max(state_ms_, auto_ms_) + p_.health_timeout_ms) { enter_estop("vehicle state silent", now); return; }
             const bool driving = drive_ == Drive::ACTIVE || drive_ == Drive::ZEROING;
             // the link to the autopilot is not UP (a restarted connector starts DOWN): e-stop
             if (link_ != Link::UP) { enter_estop(std::string("link ") + mav::to_string(link_), now); return; }
@@ -361,7 +389,7 @@ public:
                 else if (last_arm_ms_ == 0 || now - last_arm_ms_ >= p_.arm_retry_ms) { last_arm_ms_ = now; acts_.push_back(MavAct::ARM); }
                 break;
             case Phase::ENGAGE:
-                if (drive_ == Drive::ACTIVE || drive_ == Drive::ZEROING) { not_driving_ms_ = 0; set(Mode::AUTO, "engaged"); }
+                if (drive_ == Drive::ACTIVE || drive_ == Drive::ZEROING) { not_driving_ms_ = 0; auto_ms_ = now; set(Mode::AUTO, "engaged"); }
                 else if (now - phase_ms_ > p_.step_timeout_ms) fail("GUIDED not reached", now);
                 break;
         }
@@ -388,6 +416,9 @@ private:
     std::deque<MavAct> acts_;
     Phase phase_ = Phase::START;
     uint64_t phase_ms_ = 0, engage_ms_ = 0, last_arm_ms_ = 0, health_ms_ = 0, not_driving_ms_ = 0, estop_sent_ms_ = 0;
+    uint64_t state_ms_ = 0, auto_ms_ = 0, dropped_ = 0;
+    uint32_t last_seq_ = 0;
+    bool have_seq_ = false, have_state_ = false;
     bool have_health_ = false, armed_ = false, ekf_ok_ = false;
     mav::Link link_ = mav::Link::DOWN;
     mav::Drive drive_ = mav::Drive::IDLE;

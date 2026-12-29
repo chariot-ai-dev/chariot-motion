@@ -1,0 +1,9 @@
+{
+  "status": "TEST FIXTURE of chariot-motion, round numbers, NOT the chair's. The chair's file is generated in the chariot master",
+  "cameras": [
+    {"name": "fl", "pose": {"x": 0.4, "y": 0.3, "yaw_deg": 30.0}},
+    {"name": "fr", "pose": {"x": 0.4, "y": -0.3, "yaw_deg": -30.0}},
+    {"name": "rl", "pose": {"x": 0.0, "y": 0.2, "yaw_deg": 140.0}},
+    {"name": "rr", "pose": {"x": 0.0, "y": -0.2, "yaw_deg": -140.0}}
+  ]
+}

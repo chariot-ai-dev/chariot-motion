@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "wc/wc_core.hh"
+
 namespace wc {
 
 namespace {
@@ -52,24 +54,42 @@ std::vector<trajplan::GridCell> GridMemory::cells() const {
     return out;
 }
 
-GridStop grid_stop(nina_control::Trajectory& tr, const std::vector<trajplan::GridCell>& cells,
-                   const SafetyLimits& box, const GridParams& p) {
+double StopModel::speed_for(double room, double gap) const {
+    if (!(room > 0)) return 0;
+    // v * delay + v^2 / (2 a) = d
+    const auto v_of = [this](double d, double a) { return a * (std::sqrt(delay_s * delay_s + 2 * d / a) - delay_s); };
+    return std::min(v_of(room, decel), v_of(room + std::max(0.0, gap), 0.5 * decel));
+}
+
+GridStop grid_stop(const nina_control::Trajectory& tr, const nina_control::Pose& pose, double v,
+                   const std::vector<trajplan::GridCell>& cells, const SafetyLimits& box, const GridParams& p,
+                   const StopModel& m) {
     GridStop g; g.cells = int(cells.size());
-    if (tr.points.size() < 2 || cells.empty()) return g;
-    // the trajectory as the planner's reference: positions along the path, ~0.05 m apart
+    if (tr.points.empty() || cells.empty()) return g;
+    constexpr double kStep = 0.05;
+    double len = 0;
+    for (size_t i = 1; i < tr.points.size(); ++i)
+        len += std::hypot(tr.points[i].x - tr.points[i - 1].x, tr.points[i].y - tr.points[i - 1].y);
+    const double begin = tr.points.size() > 1 ? nina_control::project(tr, pose).s : 0;
+    const double run = std::max(len - begin, m.distance(v));
+
+    // the motion as the planner's reference, kStep apart
+    const ChairPursuitParams pp;
     trajplan::Reference ref;
-    double s = 0;
-    std::vector<double> s_of(tr.points.size(), 0);
-    for (size_t i = 0; i < tr.points.size(); ++i) {
-        if (i) s += std::hypot(tr.points[i].x - tr.points[i - 1].x, tr.points[i].y - tr.points[i - 1].y);
-        s_of[i] = s;
+    nina_control::Pose q = pose; double k = 0;
+    for (double s = 0; s <= run + 1e-9; s += kStep) {
+        ref.pts.push_back({q.x, q.y, q.heading, k, s, 10.0, 0});
+        const double at = tr.points.size() > 1 ? nina_control::project(tr, q).s : 0;
+        const auto goal = nina_control::at_arc(tr, at + std::max(pp.lookahead_min, pp.lookahead_time * std::fabs(v)));
+        const double ld = std::hypot(goal.x - q.x, goal.y - q.y);
+        if (ld >= pp.min_goal) {
+            k = 2 * std::sin(nina_control::wrap_pi(std::atan2(goal.y - q.y, goal.x - q.x) - q.heading)) / ld;
+            const double km = std::tan(pp.max_steer) / pp.wheelbase;
+            k = std::max(-km, std::min(km, k));
+        }
+        const double h = q.heading + 0.5 * k * kStep;
+        q.x += kStep * std::cos(h); q.y += kStep * std::sin(h); q.heading = nina_control::wrap_pi(q.heading + k * kStep);
     }
-    const double len = s;
-    for (double q = 0; q <= len + 1e-9; q += 0.05) {
-        const auto pt = nina_control::at_arc(tr, q);
-        ref.pts.push_back({pt.x, pt.y, pt.heading, pt.curvature, q, 10.0, 0});
-    }
-    if (ref.pts.size() < 2) return g;
     trajplan::ObstacleParams op;                            // its defaults are a car's: every size is set here
     op.ego_front = box.front; op.ego_rear = box.rear; op.ego_half_width = box.side; op.lat_margin = 0;
     op.body_front = box.body_front; op.body_rear = box.body_rear; op.body_half_width = box.body_side;
@@ -82,13 +102,17 @@ GridStop grid_stop(nina_control::Trajectory& tr, const std::vector<trajplan::Gri
     g.stop = true;
     g.s_obstacle = ob.s_rear;
     g.s_stop = std::max(0.0, ob.s_rear - box.front - p.min_gap);
-    for (size_t i = 0; i < tr.points.size(); ++i) {
-        const double room = g.s_stop - s_of[i];
-        const double vcap = room <= 0 ? 0.0 : std::sqrt(2 * p.decel * room);
-        if (tr.points[i].velocity > vcap) tr.points[i].velocity = vcap;
-        if (room <= 0) tr.points[i].acceleration = 0;
-    }
     return g;
+}
+
+void cap_to_stop(nina_control::Trajectory& tr, double room, double v, const GridParams& p, const StopModel& m) {
+    const bool now = room <= 0 || std::fabs(v) > m.speed_for(room, p.min_gap) + 0.15;
+    double s = 0;
+    for (size_t i = 0; i < tr.points.size(); ++i) {
+        if (i) s += std::hypot(tr.points[i].x - tr.points[i - 1].x, tr.points[i].y - tr.points[i - 1].y);
+        const double vcap = now ? 0.0 : m.speed_for(room - s, p.min_gap);
+        if (tr.points[i].velocity > vcap) { tr.points[i].velocity = vcap; tr.points[i].acceleration = 0; }
+    }
 }
 
 }  // namespace wc

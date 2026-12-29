@@ -39,7 +39,7 @@ cc_library(
     srcs = ["wc_grid.cc"],
     hdrs = ["wc_grid.hh"],
     copts = COPTS,
-    deps = [":safety_limits_lib", "//control", "//trajplan:obstacles"],
+    deps = [":safety_limits_lib", ":wc_core", "//control", "//trajplan:obstacles"],
 )
 
 cc_test(
@@ -49,4 +49,22 @@ cc_test(
     data = [":safety_limits"],
     env = {"SAFETY_LIMITS": "$(rootpath :safety_limits)"},
     deps = [":wc_core", ":wc_grid"],
+)
+
+# When the chair drives itself and how fast: the logic of the node WcTraj.
+cc_library(
+    name = "planner",
+    srcs = ["planner.cc"],
+    hdrs = ["planner.hh"],
+    copts = COPTS,
+    deps = [":safety_limits_lib", ":wc_core", ":wc_grid", "//control"],
+)
+
+cc_test(
+    name = "planner_test",
+    srcs = ["planner_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    data = [":safety_limits"],
+    env = {"SAFETY_LIMITS": "$(rootpath :safety_limits)"},
+    deps = [":planner"],
 )

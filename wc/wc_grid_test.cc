@@ -21,6 +21,14 @@ const SafetyLimits& box_() {
     }();
     return l;
 }
+GridStop grid_stop(nina_control::Trajectory& tr, const std::vector<trajplan::GridCell>& cells, const SafetyLimits& l,
+                   const GridParams& p, double v = 0.8) {   // find and cap, from the path's first point
+    const StopModel m;
+    const nina_control::Pose at{tr.points[0].x, tr.points[0].y, tr.points[0].heading};
+    const auto g = wc::grid_stop(tr, at, v, cells, l, p, m);
+    if (g.stop) cap_to_stop(tr, g.s_stop, v, p, m);
+    return g;
+}
 nina_control::Trajectory straight(double len = 8, double v = 0.8) {
     TrajGenParams tp; tp.profile = "straight"; tp.v_cruise = v; tp.s_stop = 100; tp.accel = 5;
     TrajGen g(tp); g.anchor({0, 0, 0});
@@ -62,13 +70,13 @@ TEST(box_ahead_stops_min_gap_before_it) {
         if (tr.points[i - 1].velocity > 0.05) {
             const double ds = std::hypot(tr.points[i].x - tr.points[i - 1].x, tr.points[i].y - tr.points[i - 1].y);
             const double v0 = tr.points[i - 1].velocity, v1 = tr.points[i].velocity;
-            if (ds > 1e-6 && v1 < v0) CHECK((v0 * v0 - v1 * v1) / (2 * ds) <= p.decel * 1.2);
+            if (ds > 1e-6 && v1 < v0) CHECK((v0 * v0 - v1 * v1) / (2 * ds) <= StopModel{}.decel * 1.2);
         }
 }
 
-TEST(phantom_and_off_path_cells_do_not_stop) {
+TEST(one_cell_stops_and_off_path_cells_do_not) {
     GridParams p;
-    { auto tr = straight(); CHECK(!grid_stop(tr, {{3.05, 0.05}}, box_(), p).stop); }               // one phantom cell
+    { auto tr = straight(); CHECK(grid_stop(tr, {{3.05, 0.05}}, box_(), p).stop); }                // one cell that persists is a stop (a table leg)
     { auto tr = straight(); CHECK(!grid_stop(tr, box(2.0, 3.0, box_().side + 0.1, 1.2), box_(), p).stop); }   // beside the path
     { auto tr = straight(); CHECK(!grid_stop(tr, box(9.0, 9.5, -0.2, 0.2), box_(), p).stop); }     // beyond the range
     { auto tr = straight(); const double e = box_().side - 0.08;                       // reaches into the box
@@ -126,6 +134,36 @@ TEST(limits_are_read_or_refused) {
     CHECK(refused(R"({"frame":"base_link","driving":{"front_m":950,"rear_m":250,"side_m":450},"margin_m":{"over_outline":{"front":100,"rear":90,"side":130}}})"));
     CHECK(refused(R"({"frame":"base_link","driving":{"front_m":1,"rear_m":1,"side_m":1},"margin_m":{"over_outline":{"front":-0.1,"rear":0.1,"side":0.1}}})"));
     CHECK(refused(R"({"frame":"base_link","driving":{"front_m":"1","rear_m":1,"side_m":1},"margin_m":{"over_outline":{"front":0.1,"rear":0.1,"side":0.1}}})"));
+}
+
+TEST(the_sweep_starts_at_the_chair_not_on_the_path) {
+    // the chair stands 0.3 m left of its path: an obstacle beside the path, in the way of the chair, is a stop
+    GridParams p; const StopModel m; const auto& l = box_(); auto tr = straight();
+    const auto leg = box(1.4, 1.5, l.side + 0.1, l.side + 0.2);
+    CHECK(!wc::grid_stop(tr, {0, 0, 0}, 0.5, leg, l, p, m).stop);
+    CHECK(wc::grid_stop(tr, {0, 0.3, 0}, 0.5, leg, l, p, m).stop);
+}
+
+TEST(the_box_is_swept_over_the_stopping_distance_past_the_end_of_the_path) {
+    GridParams p; StopModel m; const auto& l = box_();
+    auto tr = straight(); for (auto& q : tr.points) q.x *= 0.01;       // a path of 5 cm
+    const double reach = l.front + m.distance(0.8);
+    CHECK(wc::grid_stop(tr, {0, 0, 0}, 0.8, box(reach - 0.15, reach + 0.3, -0.2, 0.2), l, p, m).stop);
+    CHECK(!wc::grid_stop(tr, {0, 0, 0}, 0.0, box(reach - 0.15, reach + 0.3, -0.2, 0.2), l, p, m).stop);
+    m.delay_s = 1.5;                                                    // a slower chain reaches further
+    CHECK(wc::grid_stop(tr, {0, 0, 0}, 0.8, box(reach + 0.3, reach + 0.6, -0.2, 0.2), l, p, m).stop);
+}
+
+TEST(the_speed_leaves_room_for_the_delay_and_for_half_the_braking) {
+    const StopModel m; const double gap = 0.6;
+    for (double room = 0.05; room < 5; room += 0.05) {
+        const double v = m.speed_for(room, gap);
+        CHECK(v > 0); CHECK(m.distance(v) <= room + 1e-9);
+        CHECK(v * m.delay_s + v * v / (2 * 0.5 * m.decel) <= room + gap + 1e-9);
+    }
+    CHECK(m.speed_for(0, gap) == 0); CHECK(m.speed_for(-1, gap) == 0);
+    auto tr = straight(); cap_to_stop(tr, 0.3, 0.8, {}, m);             // too fast for 0.3 m: zero at once
+    for (const auto& q : tr.points) CHECK(q.velocity == 0);
 }
 
 TEST(grid_memory_persistence_and_map_frame) {

@@ -1,0 +1,34 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+COPTS = ["-std=c++17", "-Wall", "-Wextra", "-fPIC"]
+
+# The table: thresholds and the values of the defensive level.
+exports_files(["drive_level.json"])
+
+# The camera rig, by the chariot master's generated rig_poses.json; alone, a fixture that is not the chair's.
+label_flag(
+    name = "camera_rig",
+    build_setting_default = "testdata/fixture_rig.json",
+)
+
+cc_library(
+    name = "drive_level",
+    srcs = ["drive_level.cc"],
+    hdrs = ["drive_level.hh"],
+    copts = COPTS,
+    deps = ["@pero_theia//third_party:nlohmann_json"],
+)
+
+cc_test(
+    name = "drive_level_test",
+    srcs = ["drive_level_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    data = [":camera_rig", "drive_level.json"],
+    env = {
+        "CAMERA_RIG": "$(rootpath :camera_rig)",
+        "FAULT_TABLE": "$(rootpath drive_level.json)",
+    },
+    deps = [":drive_level"],
+)
