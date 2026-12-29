@@ -1,0 +1,47 @@
+# Pure planning libraries (C++17, no Theia, no simulator, no solver): the lane map, the reference along it, what stands
+# on it, and the tracker of the range channel.
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+COPTS = ["-std=c++17", "-O2", "-Wall", "-Wextra", "-fPIC"]
+
+cc_library(
+    name = "lanemap",
+    srcs = ["src/lanemap.cc"],
+    hdrs = ["include/trajplan/lanemap.hh"],
+    includes = ["include"],
+    copts = COPTS,
+)
+
+# grid_limit, path_obstacles, boundary_obstacles, apply_caution, build_reference
+cc_library(
+    name = "obstacles",
+    srcs = ["src/obstacles.cc", "src/reference.cc"],
+    hdrs = ["include/trajplan/trajplan.hh"],
+    includes = ["include"],
+    copts = COPTS,
+    deps = [":lanemap"],
+)
+
+cc_library(
+    name = "range_tracker",
+    srcs = ["src/range_tracker.cc"],
+    hdrs = ["include/trajplan/range_tracker.hh"],
+    includes = ["include"],
+    copts = COPTS,
+)
+
+cc_test(
+    name = "grid_limit_test",
+    srcs = ["test/grid_limit_test.cc"],
+    copts = ["-std=c++17"],
+    deps = [":obstacles"],
+)
+
+cc_test(
+    name = "range_tracker_test",
+    srcs = ["test/range_tracker_test.cc"],
+    copts = ["-std=c++17"],
+    deps = [":range_tracker"],
+)
