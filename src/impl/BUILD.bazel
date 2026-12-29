@@ -1,0 +1,31 @@
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+package(default_visibility = ["//visibility:public"])
+
+# The nodes' State structs: a leaf, so that the generated lib and the handlers can both depend on it.
+cc_library(
+    name = "wc_state",
+    hdrs = ["WcArbiter_state.hh", "WcCtrl_state.hh", "WcTraj_state.hh"],
+    includes = [".."],
+    copts = ["-std=c++17", "-fPIC"],
+    deps = [
+        "//wc:safety_limits_lib",
+        "//wc:wc_core",
+        "//wc:wc_grid",
+        "@chariot_spatial//spr:spr_frame",
+        "@pero_theia//platform/runtime:runtime",
+        "@pero_theia//services/rds/transport:rds",
+    ],
+)
+
+cc_library(
+    name = "wc_impl",
+    srcs = ["WcArbiter_handlers.cc", "WcCtrl_handlers.cc", "WcTraj_handlers.cc", "wc_util.hh"],
+    copts = ["-std=c++17", "-Wall", "-Wextra", "-fPIC"],
+    deps = [
+        "//src/lib:wc_lib",
+        "//wc:wc_core",
+        "//wc:wc_grid",
+        "@chariot_spatial//spr:spr_frame",
+    ],
+)

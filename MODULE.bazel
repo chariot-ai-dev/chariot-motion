@@ -7,3 +7,9 @@ bazel_dep(name = "rules_cc", version = "0.2.17")
 
 # The platform: nlohmann/json, and the runtime of the nodes.
 bazel_dep(name = "pero_theia", version = "0.1.0")
+
+# The messages: system.contracts, system.mavlink, system.spr.
+bazel_dep(name = "chariot_contracts", version = "0.0.0")
+
+# The perception grid's frame reader (pure library //spr).
+bazel_dep(name = "chariot_spatial", version = "0.0.0")

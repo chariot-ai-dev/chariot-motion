@@ -1,0 +1,169 @@
+// wc: the chair's driving nodes, on the messages of chariot-contracts, behind chariot-vehicle's connector:
+//   WcTraj     canned trajectories anchored at the chair
+//   WcCtrl     trajectory tracking (pure pursuit; the speed loop is ArduRover's) -> a proposal, never an actuation
+//   WcArbiter  who drives: the only producer of MavDriveCmdFeed;
+//              engages / e-stops through the connector's MavRequestFeed; the connector's events decide
+//              (LINK_STALE -> ESTOP, YIELD_* -> OVERRIDE)
+// The logic is //wc (wc_core.hh, wc_grid.hh, unit-tested without Theia).
+package system.wc
+
+import system.contracts.*
+import system.mavlink.*
+import system.spr.*
+
+// ---- the controller's proposal ------------------------------------------------------------------------
+message WcProposal {
+    uint64 ts_ms
+    uint32 seq
+    float  v                        // m/s, forward
+    float  omega                    // rad/s, + left
+    uint32 traj_seq
+    uint32 stale                    // 0 fresh, 1 slowing (> 300 ms), 2 stopped (> 1 s)
+}
+interface senderReceiver WcProposalFeed {
+    data WcProposal prop
+}
+
+// ---- who drives ------------------------------------------------------------------------------------------
+enum WcMode {
+    WC_MANUAL   = 0                 // the operator (or nobody): the gate forwards nothing
+    WC_ENGAGING = 1                 // HOLD, arm, GUIDED in progress
+    WC_AUTO     = 2                 // the gate forwards the controller's proposals
+    WC_OVERRIDE = 3                 // the operator took over (mode, sticks, disarm): nothing is sent
+    WC_ESTOP    = 4                 // latched: zero + HOLD + disarm; RELEASE to leave
+}
+message WcModeState {
+    uint64 ts_ms
+    WcMode mode
+    string name [max_size:12]
+    string reason [max_size:48]
+    uint64 forwarded                // proposals forwarded as MavDriveCmd
+}
+interface senderReceiver WcModeFeed {
+    data WcModeState mode
+}
+enum WcRequestKind {
+    WC_REQ_STATUS    = 0
+    WC_REQ_ENGAGE    = 1
+    WC_REQ_DISENGAGE = 2
+    WC_REQ_ESTOP     = 3
+    WC_REQ_RELEASE   = 4
+    WC_REQ_DISARM    = 5
+}
+message WcRequest {
+    WcRequestKind kind
+    string source [max_size:16]
+}
+message WcReply {
+    bool   ok
+    string reason [max_size:48]
+    WcMode mode
+}
+interface clientServer WcCtlIf {
+    operation Request(in p: WcRequest) returns WcReply
+}
+
+// ---- the canned trajectories ---------------------------------------------------------------------------
+message WcTrajCmd {
+    string profile [max_size:12]    // off | straight | circle | eight | stop
+    float  v_cruise                 // m/s (0: the parameter)
+    float  radius                   // m, + left (0: the parameter)
+    float  length                   // m: the path ends there (0: the parameter)
+}
+message WcTrajStatus {
+    bool   ok
+    string profile [max_size:12]
+    bool   anchored
+    float  s                        // m along the path
+    float  length
+    bool   done
+    // the stop on perception (grid_stop on: the SPR grid's occupied cells through trajplan::grid_limit)
+    bool   grid_on
+    uint64 spr_frames               // SPR frames used (paired, at a known pose)
+    uint64 spr_no_pose              // SPR frames dropped: no chair pose at their capture time
+    uint32 cells                    // persistent occupied cells now
+    bool   stopping                 // the current trajectory is capped by an obstacle
+    float  s_obstacle               // m along the path from the chair to it (front contact)
+    float  s_stop                   // m: where the chair stands (front min_gap before it)
+    uint64 stops                    // trajectories capped so far
+}
+message WcEmpty { }
+interface clientServer WcTrajIf {
+    operation Start(in p: WcTrajCmd) returns WcTrajStatus   // anchors at the newest EgoState
+    operation Status(in p: WcEmpty) returns WcTrajStatus
+}
+
+// ---- nodes -----------------------------------------------------------------------------------------------
+node atomic WcTraj {
+    tipc type=0xD07D2701 instance=0
+    requires_timers
+    requires_rds
+    tag = "WcTr"
+    ports {
+        server   ctl      provides WcTrajIf
+        receiver ego_in   requires EgoStateFeed
+        receiver spr_in   requires SprFrameFeed
+        sender   traj_out provides TrajectoryFeed
+    }
+    params {
+        grid_stop      : bool   = false   // stop on the SPR grid's obstacles (SprMeteor)
+        limits_file    : string = ""      // the generated safety_limits.json; needed with grid_stop
+        min_gap        : float  = 0.6     // m, the safety box's front -> the obstacle at the stop
+        stop_decel     : float  = 0.7     // m/s^2
+        grid_range     : float  = 8.0
+        grid_min_cells : uint32 = 3
+        persist_k      : uint32 = 2
+        persist_n      : uint32 = 3
+        profile  : string = "off"
+        v_cruise : float  = 0.8
+        radius   : float  = 3.0
+        length   : float  = 10.0
+        accel    : float  = 0.4
+        decel    : float  = 0.5
+        horizon  : float  = 6.0
+        period_s : float  = 0.1
+    }
+    rds {
+        stream spr { role=reader from=spr_meteor.grid chunk_size=262144 history=4 }
+    }
+}
+
+node atomic WcCtrl {
+    tipc type=0xD07D2702 instance=0
+    tag = "WcCt"
+    ports {
+        receiver ego_in   requires EgoStateFeed
+        receiver traj_in  requires TrajectoryFeed
+        sender   prop_out provides WcProposalFeed
+        sender   diag_out provides ControlDiagnosticsFeed
+    }
+    params {
+        wheelbase      : float = 0.6
+        lookahead_min  : float = 0.6
+        lookahead_time : float = 0.8
+        max_steer      : float = 1.2
+        steer_rate     : float = 3.0
+        v_max          : float = 1.0
+        comfort_decel  : float = 0.5
+    }
+}
+
+node atomic WcArbiter {
+    tipc type=0xD07D2703 instance=0
+    requires_timers
+    tag = "WcAr"
+    ports {
+        server   ctl       provides WcCtlIf
+        receiver prop_in   requires WcProposalFeed
+        receiver health_in requires MavHealthFeed
+        receiver state_in  requires MavStateFeed
+        receiver event_in  requires MavEventFeed
+        sender   cmd_out   provides MavDriveCmdFeed
+        sender   req_out   provides MavRequestFeed
+        sender   mode_out  provides WcModeFeed
+    }
+    params {
+        health_timeout_ms : uint32 = 1500
+        arm_timeout_ms    : uint32 = 30000
+    }
+}

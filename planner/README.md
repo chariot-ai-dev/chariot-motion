@@ -1,3 +1,3 @@
 # planner
 
-the TrajPlanner node (car and wc profiles); wayplan retired after reconciliation.
+Empty. The prototype's TrajPlanner node and its optimal-control solver are not moved yet.
