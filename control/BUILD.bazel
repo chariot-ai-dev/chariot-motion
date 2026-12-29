@@ -1,0 +1,22 @@
+# The tracking controller as a plain C++17 library: no Theia, no simulator, no I/O. The namespace and the include path
+# keep the prototype's name, nina_control.
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+COPTS = ["-std=c++17", "-Wall", "-Wextra", "-fPIC"]
+
+cc_library(
+    name = "control",
+    srcs = ["src/nina_control.cc"],
+    hdrs = ["include/nina_control/nina_control.hh"],
+    includes = ["include"],
+    copts = COPTS,
+)
+
+cc_test(
+    name = "nina_control_test",
+    srcs = ["test/nina_control_test.cc"],
+    deps = [":control"],
+    copts = COPTS + ["-UNDEBUG"],
+)

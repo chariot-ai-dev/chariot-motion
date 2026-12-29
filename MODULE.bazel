@@ -1,0 +1,6 @@
+# chariot-motion: planning, tracking control and the chair's driving nodes (ADR-005). Its dependencies are not
+# overridden here: the chariot master generates the resolution from its source lock (ADR-006); a developer build uses
+# the overlay printed by `chariot/scripts/lock.py dev-flags` in an untracked .bazelrc.user.
+module(name = "chariot_motion", version = "0.0.0")
+
+bazel_dep(name = "rules_cc", version = "0.2.17")
