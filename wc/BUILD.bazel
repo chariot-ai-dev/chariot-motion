@@ -7,6 +7,7 @@ COPTS = ["-std=c++17", "-Wall", "-Wextra", "-fPIC"]
 # TrajGen, WcControl, Arbiter: no Theia, no I/O, time injected.
 cc_library(
     name = "wc_core",
+    linkopts = ["-lm"],
     hdrs = ["mav_names.hh", "wc_core.hh"],
     copts = COPTS,
     deps = ["//control"],
@@ -28,6 +29,7 @@ label_flag(
 
 cc_library(
     name = "safety_limits_lib",
+    linkopts = ["-lm"],
     srcs = ["safety_limits.cc"],
     hdrs = ["safety_limits.hh"],
     copts = COPTS,
@@ -36,6 +38,7 @@ cc_library(
 
 cc_library(
     name = "wc_grid",
+    linkopts = ["-lm"],
     srcs = ["wc_grid.cc"],
     hdrs = ["wc_grid.hh"],
     copts = COPTS,

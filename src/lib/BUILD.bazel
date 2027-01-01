@@ -21,7 +21,6 @@ cc_library(
         "WcArbiter_netgraph.hh",
         "wc_codecs.hh",
         "Log.hh",
-        "RdsStreams.hh",
     ],
     includes = [".."],
     copts = [
@@ -44,7 +43,5 @@ cc_library(
         # exposed by the leaf wc_state target — depended
         # on here so the lib<-impl include is a clean DAG, not a cycle.
         "//src/impl:wc_state",
-        # RDS handles (RdsStreams.hh → ara::rds::StreamWriter/Reader).
-        "@pero_theia//services/rds/transport:rds",
     ],
 )

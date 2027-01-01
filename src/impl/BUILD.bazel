@@ -20,6 +20,7 @@ cc_library(
 
 cc_library(
     name = "wc_impl",
+    linkopts = ["-lm"],
     srcs = ["WcArbiter_handlers.cc", "WcCtrl_handlers.cc", "WcTraj_handlers.cc", "wc_util.hh"],
     copts = ["-std=c++17", "-Wall", "-Wextra", "-fPIC"],
     deps = [

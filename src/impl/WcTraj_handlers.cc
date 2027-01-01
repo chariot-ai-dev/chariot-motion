@@ -8,7 +8,8 @@
 #include "TimerService.hh"
 #include "impl/wc_util.hh"
 #include "spr/spr_wire.hh"
-#include "lib/RdsStreams.hh"
+#include "ara/rds/stream.h"
+#include "ara/rds/transport_if.h"
 
 namespace ara::wc {
 
@@ -23,8 +24,10 @@ bool chair_obstacle(int cls, int band) {
         default: return false;                                          // UNKNOWN, FLOOR, RAMP
     }
 }
-// the size of one chunk of the stream `spr` in system/wc/package.art: the transport hands a chunk over without its size
-constexpr uint32_t kSprPool = 262144;
+// The stream of the perception grid: what `rds {}` in system/wc/package.art would declare (there is why it does not).
+// The transport hands a chunk over without its size, so that is fixed here, too.
+constexpr uint32_t kSprPool = 262144, kSprHistory = 4;
+constexpr const char* kSprStream = "/Spr_meteor/grid";
 ::ara::rds::Chunk to_rds(const ::ara::spr::frame::ChunkRef& c) {
     ::ara::rds::Chunk r; r.data = c.data; r.size = c.size; r.handle = c.handle; return r;
 }
@@ -52,7 +55,8 @@ void WcTraj::init(WcTrajState& s) {
         std::string why;
         if (!::wc::load_safety_limits(cfg.str("limits_file", ""), &s.box, &why))
             std::fprintf(stderr, "[%s] NO SAFETY LIMITS, the chair will not drive: %s\n", kNodeName, why.c_str());
-        s.reader = std::make_unique<::ara::rds::StreamReader>(rds_streams::make_spr_reader());
+        ::ara::rds::Runtime::Init("wc_traj");                            // waits for RouDi, and ends the process without it
+        s.reader = std::make_unique<::ara::rds::StreamReader>(::ara::rds::resolve_instance(kSprStream, kSprPool, kSprHistory));
         s.pairer = std::make_unique<::ara::spr::frame::Pairer>(
             1, [&s](::ara::spr::frame::Part& p) { s.reader->Release(to_rds(p.c)); }, 1000000000ull, kSprPool);
         if (s.reader->Connect() == ::ara::rds::RdsError::OK)

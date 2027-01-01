@@ -97,7 +97,6 @@ interface clientServer WcTrajIf {
 node atomic WcTraj {
     tipc type=0xD07D2701 instance=0
     requires_timers
-    requires_rds
     tag = "WcTr"
     ports {
         server   ctl      provides WcTrajIf
@@ -123,9 +122,10 @@ node atomic WcTraj {
         horizon  : float  = 6.0
         period_s : float  = 0.1
     }
-    rds {
-        stream spr { role=reader from=spr_meteor.grid chunk_size=262144 history=4 }
-    }
+    // Not `requires_rds`: the generated main would then wait for the shared-memory broker (RouDi) at every start, and end
+    // the process without it. Only the grid stop needs it, so the node opens the stream itself when grid_stop is on.
+    // With perception in the system the declaration comes back:
+    //   rds { stream spr { role=reader from=spr_meteor.grid chunk_size=262144 history=4 } }
 }
 
 node atomic WcCtrl {

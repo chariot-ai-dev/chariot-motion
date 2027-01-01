@@ -11,7 +11,6 @@
 #include "GenServer.hh"
 #include "NodeRef.hh"   // cast(self, msg, TipcAddr) — pg broadcast fan-out
 #include "PgClient.hh"  // OTP-pg broadcast fan-out (sender-port broadcast_*)
-#include "ara/rds/stream.h"   // StreamWriter/Reader + owner_instance (requires_rds)
 #include "Log.hh"      // sibling — per-FC ContextLogger + kLogTag
 #include "wc_codecs.hh"   // FC-wide inbound RemoteCodecs (#387)
 #include "system/wc/wc.pb.h"
@@ -60,25 +59,6 @@ using Trajectory = system_contracts_Trajectory;
 class WcTraj : public ::theia::runtime::GenServer<WcTraj, WcTrajState> {
 public:
     static constexpr const char* kNodeName = "wc_traj";
-
-    // ---- RDS (requires_rds) -------------------------------------------------
-    // This node's RUNTIME identity: its PROTOTYPE name, set by main.cc
-    // (set_node_name) before start(); kNodeName until then. A stream this node
-    // WRITES is keyed on it ("/<Prototype>/<stream>"), so two prototypes of one
-    // writer node publish on two streams. Use these members, not the flat
-    // rds_streams:: functions (those are keyed at generation time).
-    void set_node_name(std::string name) { rds_node_name_ = std::move(name); }
-    const std::string& node_name() const { return rds_node_name_; }
-    // rds stream `spr`: role=reader, reads the writer spr_meteor.grid,
-    // chunk_size=262144 history=4.
-    ::ara::rds::StreamSpec spr_spec() const {
-        return ::ara::rds::resolve_instance(
-            "/Spr_meteor/grid",
-            262144u, 4u);
-    }
-    ::ara::rds::StreamReader make_spr_reader() const {
-        return ::ara::rds::StreamReader(spr_spec());
-    }
     static constexpr uint32_t kTipcType     = 0xD07D2701u;
     static constexpr uint32_t kTipcInstance = 0u;
 
@@ -234,7 +214,6 @@ private:
     // watch cache, and the supervisor CALL channel. Attached via pg_attach().
     ::theia::runtime::PgClient pg_;
     std::set<uint16_t> pg_watched_;          // groups this node already pg_watch'd
-    std::string rds_node_name_{kNodeName};   // runtime identity (prototype name)
     uint32_t pg_self_type_{0};               // this node's bound addr (watcher addr)
     uint32_t pg_self_instance_{0};
 };
