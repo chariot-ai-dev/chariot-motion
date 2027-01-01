@@ -148,7 +148,7 @@ struct WcControlParams {
     double lookahead_time = 0.8;   // s
     double max_steer = 1.2;        // rad
     double steer_rate = 3.0;       // rad/s
-    double v_max = 1.0;            // m/s
+    double v_max = 1.5;            // m/s
     double comfort_decel = 0.5;    // m/s^2
     double stale_soft = 0.3;       // s
     double stale_hard = 1.0;       // s
