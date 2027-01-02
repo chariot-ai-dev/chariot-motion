@@ -83,6 +83,15 @@ struct Planner::Inside {
     bool makes_room(uint64_t now, const State&, Why);
     Why lets_cross(const State&, double wish, Bounds&, chair::Plan&, bool& laned, Drive&, Why);
     double chosen = -1;                         // m/s: the speed at which it lets somebody cross; < 0: nobody crosses
+    // since when it drives with something in the box, and how much room there was then. Until it is clear again, or a manoeuvre begins from there.
+    bool in_box = false; double in_gone = 0, in_thing = 0, in_edge = 0; chair::Pose2 in_at;
+    void watch_box(const State& s) {
+        const Room::Least r = room.hull(s.p);
+        if (r.still_clear || turn.state() == Manoeuvre::State::found) { in_box = false; return; }
+        if (!in_box) { in_box = true; in_gone = 1e-6; in_thing = r.thing; in_edge = r.edge; }
+        else in_gone += std::hypot(s.p.x - in_at.x, s.p.y - in_at.y);
+        in_at = s.p;
+    }
     void note(const State& s) {                 // where it went; the oldest half is dropped when it is full
         if (n_been && std::hypot(been[n_been - 1].x - s.p.x, been[n_been - 1].y - s.p.y) <= 0.05) return;
         if (n_been == int(been.size())) { n_been /= 2; std::copy(been.end() - n_been, been.end(), been.begin()); }
@@ -372,6 +381,7 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
     const bool turns = turn.state() == Manoeuvre::State::found;
     if (retreats && std::hypot(retreat_at.x - s.p.x, retreat_at.y - s.p.y) > 2.5) retreats = prefer = 0;       // past it
     if (!turns) homeward = false;
+    watch_box(s);
     // on its way back, and somebody stands there too, or it is not seen: not for ever, for before it may be free by now
     if (!homeward || std::abs(s.v) > 0.03) home_ns = now;
     else if (seconds(now, home_ns) > kPause) { turn.forget(); homeward = false; out.n_way = 0; laned = false; return Why::searching; }
@@ -455,6 +465,7 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
             }
         }
         most = {pace, false};
+        if (in_box) { most.since = in_gone; most.thing = in_thing; most.edge = in_edge; }
         const double fast = std::max(pace, std::max(s.v, 0.3));
         steer(s, way.data(), n, fast, fast, length, line.whole, lane);
         why = driven(s, most, out, laned, d);

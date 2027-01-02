@@ -320,6 +320,30 @@ TEST(back_from_who_stands) {
         CHECK(c == 0 ? back > 1.0 : c == 1 ? back < 0.35 - num::person_stop : back < 0.05);
     }
 }
+// Something comes into the driving box, and the map's cells make its distance jump by some centimetres, or not change at all while the chair comes nearer. It
+// turns away from it or stands; it does not slide along it, a little nearer with every step. Two poles each time; the first worlds are ones in which it did.
+TEST(does_not_slide_along_a_thing) {
+    double least = 9; int there = 0, n = 0, close = 0;
+    const unsigned did[] = {592, 189, 387, 559, 85};
+    for (unsigned k = 0; n < 60; ++k) {
+        std::mt19937 g((k < 5 ? did[k] : k) + 1);
+        const auto u = [&](double a, double b) { return std::uniform_real_distribution<>(a, b)(g); };
+        Planner p; World w;
+        const double r = u(.06, .2), x = u(.6, 2.2), y = u(-.9, .9), X = u(1.5, 3.5), Y = u(-1.5, 1.5), R = u(.1, .35);
+        if (std::abs(y) - r < .5 && x < 1.2) continue;
+        w.ground = [=](double a, double b) { return std::abs(b) > 2 || std::hypot(a - x, b - y) < r || std::hypot(a - X, b - Y) < R ? wall() : Cell{}; };
+        const double v = u(0, .8); w.at(0, 0, u(-.4, .4), v, v * u(-1, 1)); w.to(6, u(-1.2, 1.2));
+        // the outline against the poles themselves, not their cells
+        const auto gap = [&] { double ahead; return std::min(planner::gap(w.pose.p, x, y, r, ahead), planner::gap(w.pose.p, X, Y, R, ahead)); };
+        if (gap() < 0.15 + v * num::brake_delay + v * v / (2 * num::decel_sure)) continue;               // from there it could not even stop
+        double nearest = 9;
+        for (int i = 0; i < 400 && p.trace().why != Why::arrived; ++i) { w.step(p); nearest = std::min(nearest, gap()); }
+        ++n; least = std::min(least, nearest); close += nearest < 0.15; there += p.trace().why == Why::arrived;
+        CHECK(nearest > 0.03);
+    }
+    std::printf("  %d of %d there, in %d of them nearer than 0.15 m for a while, never nearer than %.3f m\n", there, n, close, least);
+    CHECK(close > 5);
+}
 TEST(goes_round_on_the_side_asked) {
     for (auto side : {chair::Side::left, chair::Side::right}) {
         Planner p; World w;
