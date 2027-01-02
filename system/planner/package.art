@@ -1,0 +1,56 @@
+// planner: from what is known to a way in space and time (CH-DES-010):
+//   ChairPlanner  10 Hz: pose, ground map, tracks and the rules' permission -> DrivePlan: a way, or none, and always a way to come to rest.
+// The logic is //planner (planner.hh), tested without Theia. Its numbers are chair/numbers.hh: no parameters here.
+package system.planner
+
+import system.drive.*
+
+enum PlannerWhy {                   // why there is no way along
+    PLANNER_WHY_NONE       = 0
+    PLANNER_WHY_PERMIT     = 1      // none, or too old
+    PLANNER_WHY_GENERATION = 2      // of an earlier goal or start
+    PLANNER_WHY_ASKED      = 3      // the permission says stand
+    PLANNER_WHY_NO_GOAL    = 4
+    PLANNER_WHY_ARRIVED    = 5
+    PLANNER_WHY_POSE       = 6      // missing, old, nonsense
+    PLANNER_WHY_MAP        = 7
+    PLANNER_WHY_TRACKS     = 8
+    PLANNER_WHY_VIEW_OLD   = 9      // where it goes was not looked at lately
+    PLANNER_WHY_NO_WAY     = 10     // nothing leads on, or a manoeuvre is still being looked for
+    PLANNER_WHY_PERSON     = 11
+    PLANNER_WHY_SPEED      = 12     // it still rolls the other way
+    PLANNER_WHY_LATE       = 13
+    PLANNER_WHY_NO_ROOM    = 14     // the place, or every way to it, is too narrow
+    PLANNER_WHY_SEARCHING  = 15     // it stands and looks for a manoeuvre: none yet is not none
+}
+message PlannerState {
+    uint32 seq                      // the plan's
+    uint64 t_ns
+    PlannerWhy why
+    bool   manoeuvres               // it looks for a manoeuvre, or drives one
+    bool   has_solver               // the optimal-control stage is built in
+    bool   solved                   // the way is the solver's; false: the first guess's
+    float  guess_ms
+    float  solver_ms
+    uint32 iterations
+    uint32 person                   // id of the track it is slow for or passes; 0: none
+    float  pace                     // m/s, wished along the way
+    uint32 maps_lost                // headers whose cells were not there
+}
+interface senderReceiver PlannerFeed {
+    data PlannerState state
+}
+
+node atomic ChairPlanner {
+    tipc type=0xD07D2711 instance=0
+    requires_timers
+    tag = "ChPl"
+    ports {
+        receiver pose_in   requires PoseOdomFeed
+        receiver map_in    requires GroundMapFeed
+        receiver tracks_in requires TrackFeed
+        receiver permit_in requires DrivePermitFeed
+        sender   plan_out  provides DrivePlanFeed
+        sender   state_out provides PlannerFeed
+    }
+}

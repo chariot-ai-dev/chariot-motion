@@ -4,6 +4,7 @@ exports_files(["check.hh"])
 
 NODES = [
     "//src/guard/lib:ChairGuard.hh",
+    "//src/planner/lib:ChairPlanner.hh",
     "//src/lib:WcArbiter.hh",
     "//src/lib:WcCtrl.hh",
     "//src/lib:WcTraj.hh",
