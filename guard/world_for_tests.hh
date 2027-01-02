@@ -97,7 +97,10 @@ struct Map {
 
 struct Step { double t; Pose2 p; double v, w; };
 // The chair as it is assumed to be: a command takes effect brake_delay after it left, speed and turn change at their rates.
-inline std::vector<Step> drive(const Scene& s, double v, double w, double hold, double share, double dt = 0.001) {
+// How it turns while it brakes is not known. turn: rad/s2 at which the turn changes; stays: how much of it goes by the wheels
+// instead, each of which changes its speed by decel_sure: braking from a bend they keep the turn until the inner one stands.
+struct Turns { double turn = num::turn_accel_max, stays = 0; };
+inline std::vector<Step> drive(const Scene& s, double v, double w, double hold, double share, Turns how = {}, double dt = 0.001) {
     std::vector<Step> out; Pose2 p = s.chair; double sv = s.v, sw = s.w;
     const auto go = [&](double a, double b, double up, double down) {
         double most = (std::fabs(b) < std::fabs(a) || a * b < 0 ? down : up) * dt;
@@ -110,7 +113,12 @@ inline std::vector<Step> drive(const Scene& s, double v, double w, double hold, 
         for (const Sent& c : s.before) if (c.t + num::brake_delay <= t + 1e-9) { gv = c.v; gw = c.w; }
         if (t + 1e-9 >= num::brake_delay) { gv = v; gw = w; }
         if (t + 1e-9 >= num::brake_delay + hold) { gv = gw = 0; if (sv == 0 && sw == 0) break; }
-        const double nv = go(sv, gv, num::decel_sure, num::decel_sure * share), nw = go(sw, gw, num::turn_accel_max, num::turn_accel_max * share);
+        double nv = go(sv, gv, num::decel_sure, num::decel_sure * share), nw = go(sw, gw, how.turn, how.turn * share);
+        if (how.stays > 0) {
+            const double e = num::track / 2, l = go(sv - e * sw, gv - e * gw, num::decel_sure, num::decel_sure * share), r = go(sv + e * sw, gv + e * gw, num::decel_sure, num::decel_sure * share);
+            nv += how.stays * ((l + r) / 2 - nv); nw += how.stays * ((r - l) / num::track - nw);
+            if (std::fabs(nv) < 1e-7 && std::fabs(nw) < 1e-7) nv = nw = 0;
+        }
         const double turn = (sw + nw) / 2 * dt, by = (sv + nv) / 2 * dt;
         p.x += by * std::cos(p.heading + turn / 2); p.y += by * std::sin(p.heading + turn / 2); p.heading += turn; sv = nv; sw = nw;
     }

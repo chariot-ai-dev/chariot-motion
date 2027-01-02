@@ -70,10 +70,10 @@ TEST(pose_map_and_tracks_stop_at_once_and_hand_over_when_it_lasts) {
 
 namespace {
 struct G {                                                               // a straight way of 0.8 m/s over drawn ground
-    drawn::Scene s; drawn::Map m; Seen in; ChairGuard g; uint64_t now = 10 * kS;
+    drawn::Scene s; drawn::Map m; Seen in; const chair::Pose2* map_at = nullptr; ChairGuard g; uint64_t now = 10 * kS;
     void look(double t_plan = 0) {
         in.pose = chair::PoseAt{}; in.pose.t_ns = now; in.pose.epoch = 1; in.pose.p = s.chair; in.pose.v = float(s.v); in.pose.w = float(s.w);
-        m.draw(s, s.chair, now - 60 * kMs, 1); in.map = m.view; in.views = belt(now - 80 * kMs);
+        m.draw(s, map_at ? *map_at : s.chair, now - 60 * kMs, 1); in.map = m.view; in.views = belt(now - 80 * kMs);
         in.tracks = chair::Tracks{}; in.tracks.t_ns = now; in.tracks.epoch = 1; for (auto& p : s.people) in.tracks.t[in.tracks.n++] = p;
         chair::Plan& p = in.plan; p = chair::Plan{}; p.seq = 1; p.t_ns = now - uint64_t(t_plan * 1e9); p.epoch = 1; p.result = chair::PlanResult::good;
         for (int i = 0; i < 30; ++i) p.way[p.n_way++] = {0.1f * float(i), float(s.chair.x + 0.08 * i), float(s.chair.y), 0, 0.8f, 0};
@@ -107,6 +107,35 @@ TEST(by_hand_nothing_is_sent_and_it_warns) {
     G g; g.s.v = 0.8; g.s.things.push_back(drawn::quad(2.0, 0, 0, 0.5, 2, chair::Cls::floor, chair::Use::road)); g.look();
     const Out o = g.g.step(g.now, g.in, true);
     CHECK(o.check.result == CheckResult::warned); CHECK(o.check.reason == Reason::road); CHECK_EQ(o.v, 0.0f);
+}
+
+TEST(a_refusal_is_as_soft_as_it_can_be) {
+    // at 0.8 m/s something comes up where it has to brake: each command is a little slower, none is 0, and it goes on when the way is free
+    G g; g.s.v = 0.8; Out o;
+    for (int i = 0; i < 80; ++i, g.now += 20 * kMs) { g.look(); o = g.g.step(g.now, g.in, false); }
+    CHECK_NEAR(o.v, 0.8, 0.02);
+    const chair::Pose2 here = g.s.chair; g.map_at = &here;                // the map stays, or its cells would jump by their width
+    const double x = g.s.chair.x + num::box_front + 0.8 * 0.12 + 0.32 + 0.12;
+    g.s.things.push_back(drawn::quad(x + 0.5, 0, 0, 0.5, 2, chair::Cls::wall)); float last = o.v; int refused = 0;
+    for (int i = 0; i < 25; ++i, g.now += 20 * kMs) {
+        g.look(); o = g.g.step(g.now, g.in, false); refused += o.check.result != CheckResult::passed;
+        CHECK(o.v > 0); CHECK(last - o.v <= float(num::decel_sure) * 0.02f + 1e-5f); last = o.v;
+        g.s.v += std::clamp(double(o.v) - g.s.v, -0.02, 0.02); g.s.chair.x += g.s.v * 0.02;
+    }
+    CHECK(refused > 5); CHECK(last < 0.7f);
+    g.s.things.clear(); g.look(); o = g.g.step(g.now, g.in, false); CHECK(o.share == 1); CHECK(o.v > last);       // the same plan, from the speed it has
+}
+
+TEST(after_a_full_stop_it_goes_on_from_the_speed_it_has) {
+    G g; g.s.v = 0.8; Out o;
+    for (int i = 0; i < 80; ++i, g.now += 20 * kMs) { g.look(); o = g.g.step(g.now, g.in, false); }
+    g.s.people = {[&] { chair::Track t; t.id = 1; t.kind = chair::TrackKind::person; t.x = float(g.s.chair.x + 1.1); t.y = 0; t.radius = 0.2f; return t; }()};
+    g.look(); o = g.g.step(g.now, g.in, false); CHECK_EQ(o.v, 0.0f); CHECK(o.check.reason == Reason::person);    // nothing is soft enough
+    g.now += 20 * kMs; g.s.people.clear(); g.look(); o = g.g.step(g.now, g.in, false); CHECK(o.v > 0.75f); CHECK(o.on_way);
+    // refused for longer than the next plan takes: that plan is over, a new one is not
+    g.s.people = {[&] { chair::Track t; t.id = 1; t.x = float(g.s.chair.x + 1.1); t.y = 0; t.radius = 0.2f; return t; }()};
+    for (int i = 0; i < 8; ++i) { g.now += 20 * kMs; g.look(); o = g.g.step(g.now, g.in, false); }
+    CHECK(!o.on_way); g.now += 20 * kMs; g.look(); g.in.plan.seq = 2; o = g.g.step(g.now, g.in, false); CHECK(o.on_way);
 }
 
 CHECK_MAIN()

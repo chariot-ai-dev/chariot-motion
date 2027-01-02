@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -21,7 +21,7 @@ cc_library(
 cc_library(
     name = "wc_impl",
     linkopts = ["-lm"],
-    srcs = ["WcArbiter_handlers.cc", "WcCtrl_handlers.cc", "WcTraj_handlers.cc", "wc_util.hh"],
+    srcs = ["WcArbiter_handlers.cc", "WcCtrl_handlers.cc", "WcTraj_handlers.cc", "mav_map.hh", "wc_util.hh"],
     copts = ["-std=c++17", "-Wall", "-Wextra", "-fPIC"],
     deps = [
         "//src/lib:wc_lib",
@@ -29,4 +29,11 @@ cc_library(
         "//wc:wc_grid",
         "@chariot_spatial//spr:spr_frame",
     ],
+)
+
+cc_test(
+    name = "mav_map_test",
+    srcs = ["mav_map.hh", "mav_map_test.cc", "//test:check.hh"],
+    copts = ["-std=c++17", "-Wall", "-Wextra"],
+    deps = ["//wc:wc_core", "@chariot_contracts//proto/system/mavlink:mavlink_proto"],
 )

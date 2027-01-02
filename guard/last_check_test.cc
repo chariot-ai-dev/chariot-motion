@@ -123,7 +123,8 @@ TEST(too_near_it_may_go_away_and_along_but_not_nearer) {
     CHECK(q.passes(0.5, 0)); CHECK(q.passes(-0.3, 0));
     Q m; m.s = q.s; m.s.v = 0.5; m.s.w = 0.6; m.make({0, 0.065, 0});
     CHECK(!m.passes(0.5, 0.6)); CHECK(m.ask(0.5, 0.6).reason == Reason::thing);
-    m.s.w = -0.1; m.make({0, 0.065, 0}); CHECK(m.passes(0.5, -0.1));
+    m.s.w = -0.06; m.make({0, 0.065, 0}); CHECK(m.passes(0.5, -0.06));                                      // the tail swings 9 mm at most, with the turn kept while it brakes
+    m.s.w = -0.2; m.make({0, 0.065, 0}); CHECK(!m.passes(0.5, -0.2));
     // in front: back only
     Q f; f.s.things.push_back(quad(0.9 + 0.5, 0, 0, 0.5, 1, Cls::wall)); f.make({0.9, 0, 0}); f.at({0, 0, 0}, 0, 0);
     Q r = f; r.at({0, 0, 0}, 0.3, 0); r.make({0.9, 0, 0}); CHECK(!r.passes(0.3, 0));
@@ -149,6 +150,69 @@ TEST(half_braking_still_keeps_the_hull_off_the_road) {
     Q r; r.at({0, 0, 0}, v, 0); r.s.things.push_back(quad(full + 0.15 + 2, 0, 0, 2, 3, Cls::floor, Use::road)); r.make(); CHECK(!r.passes(v, 0));
     Q t; t.at({0, 0, 0}, v, 0); t.s.things.push_back(quad(full + 0.15 + 2, 0, 0, 2, 3, Cls::wall)); t.make(); CHECK(t.passes(v, 0));
     Q f; f.at({0, 0, 0}, v, 0); f.s.things.push_back(quad(weak + 0.12 + 2, 0, 0, 2, 3, Cls::floor, Use::road)); f.make(); CHECK(f.passes(v, 0));
+}
+
+TEST(getting_out_is_always_possible) {
+    // one thing in the driving box, anywhere round the outline: of 78 ways to go, every one on which the outline gets no
+    // nearer to its cells and which brings nothing new into the box passes; and there is such a way
+    std::mt19937 r(5); int ways_out = 0, held = 0, none = 0, places = 0;
+    for (int i = 0; i < 400; ++i) {
+        Q q; q.at({0, 0, 0}, 0, 0);
+        const double x = std::uniform_real_distribution<double>(-0.3, 1.0)(r), y = std::uniform_real_distribution<double>(-0.5, 0.5)(r);
+        q.s.things.push_back(quad(x, y, 0.3, 0.02, 0.02, Cls::other_obstacle)); q.make({0.03, 0.02, 0.1});
+        const auto cells = q.m.cells(3); bool in = false, under = false;
+        for (const auto& c : cells) { in |= overlap(outline({}, kBoxB), c.p); under |= overlap(outline({}, {kHullB.f + 0.003, kHullB.r + 0.003, kHullB.s + 0.003}), c.p); }
+        if (!in || under) continue;
+        ++places; int out = 0;
+        for (int a = -2; a <= 3; ++a) for (int b = -6; b <= 6; ++b) {
+            const double v = 0.1 * a, w = 0.1 * b; if (a == 0) continue;
+            bool away = true;
+            for (const Turns& h : {Turns{}, Turns{num::turn_accel_max, 1}, Turns{2 * num::decel_sure / num::track, 0}})
+                for (const auto& c : cells) {
+                    double was = -1;
+                    for (const auto& s : drive(q.s, v, w, 0.02, 1, h)) {
+                        double d = 1e9;
+                        for (const P& p : c.p) d = std::min(d, to_disc(s.p, kHullB, p.x, p.y));
+                        const Pose2 to = inverse(s.p); std::vector<P> seen; for (const P& p : c.p) { const Pose2 m = compose(to, {p.x, p.y, 0}); seen.push_back({m.x, m.y}); }
+                        for (const P& p : {P{kHullB.f, kHullB.s}, P{kHullB.f, -kHullB.s}, P{-kHullB.r, kHullB.s}, P{-kHullB.r, -kHullB.s}})
+                            for (size_t e = 0; e < 4; ++e) {
+                                const P &m = seen[e], &n = seen[(e + 1) % 4]; const double ux = n.x - m.x, uy = n.y - m.y, t = std::clamp(((p.x - m.x) * ux + (p.y - m.y) * uy) / (ux * ux + uy * uy), 0.0, 1.0);
+                                d = std::min(d, std::hypot(m.x + t * ux - p.x, m.y + t * uy - p.y));
+                            }
+                        if (was < 0) was = d; else if (d < was - 1e-6) away = false;
+                    }
+                    if (!overlap(outline({}, kBoxB), c.p) && touches(drive(q.s, v, w, 0.02, 1, h), kBoxB, {c})) away = false;
+                }
+            if (!away) continue;
+            ++ways_out; ++out; const bool pass = q.passes(v, w); held += !pass;
+            if (!pass && std::getenv("SHOW")) std::printf("  thing %.3f %.3f: %.1f %.1f is held\n", x, y, v, w);
+        }
+        none += out == 0;
+    }
+    std::printf("  %d places, %d ways out, %d held, %d places without one\n", places, ways_out, held, none);
+    CHECK(places > 50); CHECK_EQ(held, 0); CHECK_EQ(none, 0);
+}
+
+TEST(the_chairs_own_shape_only_when_it_parks_and_creeps) {
+    // a thing beside its way: from `from` ahead of the axle on, `off` from the middle, its cells just so
+    const auto ask = [](double from, double off, double v, bool parks, bool on) {
+        CheckSettings set; set.tight_parking = on; LastCheck c(set); Q q; q.at({0, 0, 0}, v, 0); q.s.things.push_back(quad(from + 0.5 + 1e-6, off + 0.1 + 1e-6, 0, 0.5, 0.1, Cls::wall));
+        q.make({from - std::round(from * 10) / 10, off - std::round(off * 10) / 10, 0});
+        return c.look(q.now, q.pose, q.m.view, q.tracks, q.nears, float(v), 0, parks).result == CheckResult::passed;
+    };
+    CHECK(!ask(0.96, 0.40, 0.15, true, false)); CHECK(!ask(0.96, 0.40, 0.15, false, true)); CHECK(ask(0.96, 0.40, 0.15, true, true));
+    CHECK(!ask(0.96, 0.40, 0.4, true, true));                            // it parks, and does not creep
+    CHECK(!ask(0.91, 0.36, 0.15, true, true));                           // nearer beside than 0.05 m
+    CHECK(ask(0.85, 0.40, 0.15, true, true)); CHECK(!ask(0.82, 0.40, 0.15, true, true));                       // where a caster may stand across
+    // a person is a person, and the numbers never make it wider than the box
+    CheckSettings set; set.tight_parking = true; LastCheck c(set); Q q; q.at({0, 0, 0}, 0.2, 0); q.s.people = {person(num::box_front + 0.2 * 0.12 + 0.02 + 0.24, 0)}; q.make();
+    CHECK(c.look(q.now, q.pose, q.m.view, q.tracks, q.nears, 0.2f, 0, true).reason == Reason::person);
+}
+
+TEST(behind_it_people_have_person_stop_too) {
+    const double at = num::hull_rear + num::person_stop + 0.25 + 0.3 * 0.12 + 0.045;
+    Q q; q.at({0, 0, 0}, -0.3, 0); q.s.people = {person(-at + 0.004, 0)}; q.make(); CHECK(q.ask(-0.3, 0).reason == Reason::person);
+    q.s.people = {person(-at - 0.004, 0)}; q.make(); CHECK(q.passes(-0.3, 0));
 }
 
 TEST(turning_on_the_spot_sweeps_its_corners) {
@@ -263,7 +327,11 @@ TEST(drawn_worlds_nothing_passes_that_the_second_judge_sees_touching) {
         Check c; for (int k = 0; k < 4; ++k) c = q.check.look(q.now, q.pose, q.m.view, q.tracks, q.nears, float(v), float(w));
         us += cpu() - a; calls += 4;
         const bool pass = c.result == CheckResult::passed;
-        const auto way = drive(q.s, v, w, 0.02, 1.0), still = std::vector<Step>{way.front()};
+        // as assumed, by the wheels, as fast as the wheels can, and somewhere between
+        const double gone = 2 * num::decel_sure / num::track;
+        const Turns how[4] = {{}, {num::turn_accel_max, 1}, {gone, 0}, {uni(r, num::turn_accel_max, gone), uni(r, 0, 1)}};
+        std::vector<std::vector<Step>> ways; for (const Turns& h : how) ways.push_back(drive(q.s, v, w, 0.02, 1.0, h));
+        const auto& way = ways[0]; const auto still = std::vector<Step>{way.front()};
         // too near already: judged is the hull, and by what it does not touch yet
         const bool close = touches(still, kBoxB, q.m.cells(3)) || meets(still, kBoxB, q.s.people) || [&] { for (auto& t : q.s.people) if (to_disc(q.s.chair, kBoxB, t.x, t.y) <= double(t.radius)) return true; return false; }();
         near += close;
@@ -277,21 +345,24 @@ TEST(drawn_worlds_nothing_passes_that_the_second_judge_sees_touching) {
                 const bool t = touches(way, b, others), m = meets(way, b, q.s.people);
                 if (t || m) std::printf("    %s by more than %.4f\n", t ? "a thing" : "a person", less);
             }
-            if (touches(way, close ? kHullB : kBoxB, others) || meets(way, close ? kHullB : kBoxB, q.s.people)) { ++bad; std::printf("  seed %u: passed, and it touches (%s)\n", g_seed + unsigned(i), close ? "too near before" : "free before"); }
+            int at = -1; for (int k = 0; k < 4; ++k) if (touches(ways[size_t(k)], close ? kHullB : kBoxB, others) || meets(ways[size_t(k)], close ? kHullB : kBoxB, q.s.people)) at = k;
+            if (at >= 0) { ++bad; std::printf("  turning as in case %d:\n", at); std::printf("  seed %u: passed, and it touches (%s)\n", g_seed + unsigned(i), close ? "too near before" : "free before"); }
             // what the map calls a road or a kerb; where it says "not seen" nobody can know
             std::vector<Poly> road; for (const auto& t : q.m.cells(6)) if ((t.cls == Cls::kerb || (t.cls == Cls::floor && t.use != Use::sidewalk && t.seen)) && !overlap(outline(q.s.chair, {kHullB.f + 0.002, kHullB.r + 0.002, kHullB.s + 0.002}), t.p)) road.push_back(t);
             if (std::getenv("SHOW")) for (double less : {0.0, 0.0005, 0.001, 0.002, 0.005, 0.02}) {
                 Body b = kHullB; b.f -= less; b.r -= less; b.s -= less;
                 if (touches(drive(q.s, v, w, 0.02, 0.5), b, road)) std::printf("    half braking by more than %.4f\n", less);
             }
-            if (touches(drive(q.s, v, w, 0.02, 0.5), kHullB, road)) { ++worse; std::printf("  seed %u: passed, and with half the braking it is on the road\n", g_seed + unsigned(i)); }
+            if (touches(drive(q.s, v, w, 0.02, 0.5), kHullB, road) || touches(drive(q.s, v, w, 0.02, 0.5, how[1]), kHullB, road)) { ++worse; std::printf("  seed %u: passed, and with half the braking it is on the road\n", g_seed + unsigned(i)); }
             continue;
         }
         ++refused; no_reason += c.reason == Reason::none || c.reason == Reason::fault;
-        if (touches(way, kBoxB, q.s.things) || meets(way, kBoxB, q.s.people)) { ++by[0]; continue; }
+        const auto any = [&](auto&& f) { for (int k = 0; k < 3; ++k) if (f(ways[size_t(k)])) return true; return false; };
+        if (any([&](const auto& o) { return touches(o, kBoxB, q.s.things) || meets(o, kBoxB, q.s.people); })) { ++by[0]; continue; }
         std::vector<Poly> road; for (const auto& t : q.m.cells(6)) if (t.cls == Cls::kerb || t.use == Use::road) road.push_back(t);
-        if (touches(way, kBoxB, q.m.cells(6))) ++by[1];
-        else if (touches(drive(q.s, v, w, 0.02, 0.5), kHullB, road)) ++by[2];
+        const auto cells = q.m.cells(6);
+        if (any([&](const auto& o) { return touches(o, kBoxB, cells); })) ++by[1];
+        else if (touches(drive(q.s, v, w, 0.02, 0.5), kHullB, road) || touches(drive(q.s, v, w, 0.02, 0.5, how[1]), kHullB, road)) ++by[2];
         else { ++by[close ? 3 : 4]; if (std::getenv("SHOW")) std::printf("  seed %u: %s, reason %d at %.3f %.3f, v %.2f w %.2f -> %.2f %.2f, %zu people\n", g_seed + unsigned(i), close ? "near" : "nothing", int(c.reason), c.x, c.y, q.s.v, q.s.w, v, w, q.s.people.size()); }
     }
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

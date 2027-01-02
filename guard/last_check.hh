@@ -11,6 +11,14 @@
 
 namespace guard {
 
+// The chair as it is, for parking: its outline and a little more, and the casters, which stick out of it when they swing. A
+// proposal, off unless CheckSettings::tight_parking is set: the owner's driving box holds everywhere else, and for people always.
+struct ParkShape {
+    double more = 0.05;                    // m round all of it. Never beyond the driving box
+    double caster_x = 0.630, caster_y = 0.280;   // measured: the swivels, from the rear axle's middle
+    double caster_reach = 0.162;           // measured trail and maker's wheel: how far a wheel gets from its swivel, any way round
+};
+
 struct CheckSettings {                     // only this program needs them; all others are chair/numbers.hh
     float hold = 0.02f;                    // s a command stays before the next check can stop it: the caller's period
     float weak = 0.5f;                     // with this share of decel_sure the hull itself still stays off road, kerb and drop
@@ -18,6 +26,8 @@ struct CheckSettings {                     // only this program needs them; all 
     float sure_speed = 1.0f;               // ... and of the speed, times the time. They may stop, too: that is not in here
     float keep = 0.8f;                     // a thing nearer than the box already may come down to this share of the distance it had,
                                            // once: a tail that swings when the chair turns away. A person may not
+    bool tight_parking = false;            // ParkShape for who says it parks, as long as it creeps
+    ParkShape park;
 };
 
 class LastCheck {
@@ -27,12 +37,16 @@ public:
     // passed: v, w may be sent. stopped: send 0, 0 instead. By hand: passed or warned, never stopped; the reason and the
     // place are then those for which it would have stopped. Remembers what was let through: it is on its way for brake_delay.
     chair::Check check(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Nears&,
-                       float v, float w, bool by_hand);
+                       float v, float w, bool by_hand, bool parks = false);
 
     // The same question without consequences, for one who looks for a command that passes. sent() then says which one left.
     chair::Check look(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Nears&,
-                      float v, float w) const;
+                      float v, float w, bool parks = false) const;
     void sent(uint64_t now_ns, float v, float w);
+    // How fast it will be when a command of now takes effect: from the pose on, with what was sent since. A pose that is
+    // too old or nonsense: 0, 0.
+    struct Speed { float v = 0, w = 0; };
+    Speed coming(uint64_t now_ns, const chair::PoseAt&) const;
 
     const CheckSettings& settings() const { return s_; }
 

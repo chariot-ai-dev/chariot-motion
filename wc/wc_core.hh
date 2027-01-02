@@ -24,10 +24,10 @@ namespace nc = nina_control;
 // TrajGen: a path by arc length from an anchor pose, a speed profile along it, sampled in time.
 struct TrajGenParams {
     std::string profile = "off";   // off | straight | circle | eight | stop
-    double v_cruise = 0.8;         // m/s
+    double v_cruise = chair::num::speed_start;  // m/s
     double radius = 3.0;           // m, circle / eight (+ = left first)
     double accel = 0.4;            // m/s^2, speeding up
-    double decel = 0.5;            // m/s^2, the stop
+    double decel = 0.5;            // m/s^2, the stop: a figure's own, gentler than decel_comfort
     double s_stop = 10.0;          // m along the path: where the stop profile (and every profile) ends
     double horizon = 6.0;          // s
     double dt = 0.1;               // s (the contract's 0.1)
@@ -150,8 +150,8 @@ struct WcControlParams {
     double max_steer = 1.2;        // rad
     double steer_rate = 3.0;       // rad/s
     double v_max = chair::num::speed_max;  // m/s
-    double comfort_decel = 0.5;    // m/s^2
-    double stale_soft = 0.3;       // s
+    double comfort_decel = chair::num::decel_comfort;  // m/s^2
+    double stale_soft = chair::num::command_age_max;   // s
     double stale_hard = 1.0;       // s
     double stop_speed = 0.05;      // m/s: below this reference the chair is asked to stand
 };

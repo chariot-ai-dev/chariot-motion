@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -22,4 +22,69 @@ cc_library(
     copts = COPTS,
     linkopts = ["-lm"],
     deps = ["@chariot_contracts//include/chair"],
+)
+
+# A missing camera, map, pose or track list -> slower, or stop and hand over.
+cc_library(
+    name = "faults",
+    srcs = ["faults.cc"],
+    hdrs = ["faults.hh"],
+    copts = COPTS,
+    linkopts = ["-lm"],
+    deps = ["@chariot_contracts//include/chair"],
+)
+
+# The three in their order: what the node runs, and a simulator.
+cc_library(
+    name = "chair_guard",
+    hdrs = ["chair_guard.hh"],
+    copts = COPTS,
+    deps = [":faults", ":follower", ":last_check"],
+)
+
+cc_library(
+    name = "world_for_tests",
+    testonly = True,
+    hdrs = ["world_for_tests.hh"],
+    deps = ["@chariot_contracts//include/chair"],
+)
+
+cc_test(
+    name = "last_check_test",
+    size = "medium",
+    srcs = ["last_check_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    deps = [":last_check", ":world_for_tests"],
+)
+
+cc_test(
+    name = "reference_test",
+    srcs = ["reference_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    data = ["testdata/reference_cases.txt"],
+    env = {"REFERENCE_CASES": "$(rootpath testdata/reference_cases.txt)"},
+    deps = [":last_check", ":world_for_tests"],
+)
+
+cc_test(
+    name = "follower_test",
+    srcs = ["follower_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    deps = [":follower"],
+)
+
+cc_test(
+    name = "chair_guard_test",
+    srcs = ["chair_guard_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    deps = [":chair_guard", ":world_for_tests"],
+)
+
+# Numbers for a decision, not a test: what the last check costs in a crowd.
+cc_binary(
+    name = "crowd_tool",
+    testonly = True,
+    srcs = ["crowd_tool.cc"],
+    copts = COPTS,
+    deps = [":chair_guard", ":world_for_tests"],
 )

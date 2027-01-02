@@ -10,7 +10,7 @@ cc_library(
     linkopts = ["-lm"],
     hdrs = ["mav_names.hh", "wc_core.hh"],
     copts = COPTS,
-    deps = ["//control"],
+    deps = ["//control", "@chariot_contracts//include/chair"],
 )
 
 cc_test(
