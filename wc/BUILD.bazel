@@ -53,3 +53,9 @@ cc_test(
     env = {"SAFETY_LIMITS": "$(rootpath :safety_limits)"},
     deps = [":wc_core", ":wc_grid"],
 )
+
+# For //guard:numbers_test, which reads them.
+filegroup(
+    name = "sources",
+    srcs = glob(["*.hh", "*.cc"], exclude = ["*_test.cc"]),
+)

@@ -1,6 +1,7 @@
 // guard: the last program of the chair's own before the arbiter (CH-DES-010):
 //   ChairGuard  50 Hz: follows the planner's DrivePlan, caps or stops for faults, and asks the last check about every
 //               command -> a proposal to the arbiter, never an actuation. By hand it sends 0 and only warns.
+//               With the rules' permission it asks the arbiter to engage and to disengage (guard/engage.hh).
 // It stands in the place of WcCtrl: a composition has one of the two, for both send WcProposalFeed.
 // The logic is //guard (chair_guard.hh), tested without Theia. Its numbers are chair/numbers.hh: no parameters here.
 package system.guard
@@ -29,6 +30,8 @@ message GuardState {
     float  share                    // of the follower's command that passed the last check; 0: none
     uint32 plan_seq
     uint32 maps_lost                // headers whose cells were not there
+    bool   asked                    // the arbiter was asked to engage, and that has not ended
+    uint32 ended_generation         // only a permission of a newer generation engages
 }
 interface senderReceiver GuardFeed {
     data GuardState state
@@ -45,7 +48,9 @@ node atomic ChairGuard {
         receiver near_in   requires NearFeed
         receiver stick_in  requires StickFeed
         receiver plan_in   requires DrivePlanFeed
+        receiver permit_in requires DrivePermitFeed
         receiver mode_in   requires WcModeFeed
+        sender   ask_out   provides WcAskFeed
         sender   prop_out  provides WcProposalFeed
         sender   check_out provides CheckFeed
         sender   state_out provides GuardFeed

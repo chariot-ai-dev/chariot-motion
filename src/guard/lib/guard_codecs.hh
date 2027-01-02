@@ -55,9 +55,17 @@ THEIA_DECLARE_REMOTE_CODEC(system_drive_StickState)
 #define THEIA_CODEC_system_drive_DrivePlan
 THEIA_DECLARE_REMOTE_CODEC(system_drive_DrivePlan)
 #endif
+#ifndef THEIA_CODEC_system_drive_DrivePermit
+#define THEIA_CODEC_system_drive_DrivePermit
+THEIA_DECLARE_REMOTE_CODEC(system_drive_DrivePermit)
+#endif
 #ifndef THEIA_CODEC_system_wc_WcModeState
 #define THEIA_CODEC_system_wc_WcModeState
 THEIA_DECLARE_REMOTE_CODEC(system_wc_WcModeState)
+#endif
+#ifndef THEIA_CODEC_system_wc_WcRequest
+#define THEIA_CODEC_system_wc_WcRequest
+THEIA_DECLARE_REMOTE_CODEC(system_wc_WcRequest)
 #endif
 #ifndef THEIA_CODEC_system_wc_WcProposal
 #define THEIA_CODEC_system_wc_WcProposal

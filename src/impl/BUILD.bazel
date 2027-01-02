@@ -37,3 +37,9 @@ cc_test(
     copts = ["-std=c++17", "-Wall", "-Wextra"],
     deps = ["//wc:wc_core", "@chariot_contracts//proto/system/mavlink:mavlink_proto"],
 )
+
+# For //guard:numbers_test, which reads them.
+filegroup(
+    name = "sources",
+    srcs = glob(["*.hh", "*.cc"], exclude = ["*_test.cc"]),
+)

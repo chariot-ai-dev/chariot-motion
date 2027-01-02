@@ -42,6 +42,21 @@ cc_library(
     deps = [":faults", ":follower", ":last_check"],
 )
 
+# When self-driving begins and ends.
+cc_library(
+    name = "engage",
+    hdrs = ["engage.hh"],
+    copts = COPTS,
+    deps = ["@chariot_contracts//include/chair"],
+)
+
+cc_test(
+    name = "engage_test",
+    srcs = ["engage_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    deps = [":engage"],
+)
+
 cc_library(
     name = "world_for_tests",
     testonly = True,
@@ -87,4 +102,36 @@ cc_binary(
     srcs = ["crowd_tool.cc"],
     copts = COPTS,
     deps = [":chair_guard", ":world_for_tests"],
+)
+
+# No program here keeps its own value of a number of chair/numbers.hh.
+SOURCES = [
+    "//control:sources",
+    "//src/guard/impl:sources",
+    "//src/impl:sources",
+    "//wc:sources",
+    ":sources",
+]
+
+filegroup(
+    name = "sources",
+    srcs = glob(
+        ["*.hh", "*.cc"],
+        exclude = ["*_test.cc", "world_for_tests.hh"],
+    ) + ["//system/guard:package.art", "//system/wc:package.art"],
+)
+
+cc_test(
+    name = "numbers_test",
+    srcs = ["numbers_test.cc", "//test:check.hh"],
+    args = ["$(rootpath @chariot_contracts//include/chair:numbers.hh)"] + ["$(rootpaths %s)" % s for s in SOURCES],
+    copts = COPTS,
+    data = SOURCES + ["@chariot_contracts//include/chair:numbers.hh"],
+    deps = [
+        ":last_check",
+        "//control",
+        "//wc:wc_core",
+        "//wc:wc_grid",
+        "@chariot_contracts//include/chair",
+    ],
 )

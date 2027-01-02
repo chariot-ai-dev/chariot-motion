@@ -20,7 +20,7 @@ namespace wc {
 // The size of the chair is not here: it comes from SafetyLimits.
 struct GridParams {
     double min_gap = 0.6;          // m, the safety box's front -> the obstacle at the stop
-    double decel = 0.7;            // m/s^2, the cap's deceleration (a seated person)
+    double decel = chair::num::decel_comfort;  // m/s^2, the cap's deceleration (a seated person)
     double range = 8.0;            // m
     int min_cells = 3;             // cells in the swept box that make a stop
     int persist_k = 2, persist_n = 3;   // a bin counts if occupied in k of the last n frames

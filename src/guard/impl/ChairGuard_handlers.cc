@@ -19,14 +19,24 @@ uint64_t now_ns() {                                       // CLOCK_MONOTONIC, as
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
+::guard::Drives drives(const ChairGuardState& s, uint64_t now) { return now / 1000000 - s.mode_ms > kModeMs ? ::guard::Drives::unknown : s.drives; }
+
 bool by_hand(const ChairGuardState& s, uint64_t now) {
-    if (!s.self || now / 1000000 - s.mode_ms > kModeMs) return true;
+    if (drives(s, now) != ::guard::Drives::self) return true;
     const bool heard = s.stick.link && s.stick.t_ns && now >= s.stick.t_ns && double(now - s.stick.t_ns) * 1e-9 <= ::chair::num::command_age_max;
     return heard && (s.stick.driver == ::chair::Driver::rider || s.stick.driver == ::chair::Driver::helper);
 }
 
 void step(ChairGuard& node, ChairGuardState& s) {
     const uint64_t now = now_ns();
+    const ::guard::Ask ask = s.engage.step(now, s.seen.permit, drives(s, now));
+    if (ask != ::guard::Ask::none) {
+        WcRequest r{};
+        r.kind = ask == ::guard::Ask::engage ? system_wc_WcRequestKind_WcRequestKind_WC_REQ_ENGAGE : system_wc_WcRequestKind_WcRequestKind_WC_REQ_DISENGAGE;
+        std::snprintf(r.source, sizeof r.source, "chair_guard");
+        node.broadcast_ask_out_ask(r);
+        std::fprintf(stderr, "[%s] asks to %s, generation %u\n", ChairGuard::kNodeName, ask == ::guard::Ask::engage ? "engage" : "disengage", unsigned(s.seen.permit.generation));
+    }
     const bool hand = by_hand(s, now);
     const ::guard::Out o = s.core.step(now, s.seen, hand);
     ++s.seq;
@@ -38,6 +48,7 @@ void step(ChairGuard& node, ChairGuardState& s) {
     GuardState g{};
     g.seq = s.seq; g.t_ns = now; g.fault = static_cast<decltype(g.fault)>(static_cast<int>(o.cap.fault)); g.v_max = o.cap.v;
     g.hand_over = o.cap.hand_over; g.self_driving = !hand; g.on_way = o.on_way; g.share = o.share; g.plan_seq = s.seen.plan.seq; g.maps_lost = s.maps_lost;
+    g.asked = s.engage.on(); g.ended_generation = s.engage.ended();
     node.broadcast_state_out_state(g);
     const int fault = hand ? 0 : int(o.cap.fault);
     if (fault != s.shown) {
@@ -55,6 +66,7 @@ void ChairGuard::init(ChairGuardState&) {
     pg_join<NearSet>();
     pg_join<StickState>();
     pg_join<DrivePlan>();
+    pg_join<DrivePermit>();
     pg_join<WcModeState>();
     ::theia::runtime::send_after(::theia::runtime::process_timers(), kTickMs, *this, "tick");
 }
@@ -82,9 +94,10 @@ void ChairGuard::handle_cast(const TrackSet& m, ChairGuardState& s) { s.seen.tra
 void ChairGuard::handle_cast(const NearSet& m, ChairGuardState& s) { s.seen.nears = ::chair::from(m); }
 void ChairGuard::handle_cast(const StickState& m, ChairGuardState& s) { s.stick = ::chair::from(m); }
 void ChairGuard::handle_cast(const DrivePlan& m, ChairGuardState& s) { s.seen.plan = ::chair::from(m); }
+void ChairGuard::handle_cast(const DrivePermit& m, ChairGuardState& s) { s.seen.permit = ::chair::from(m); }
 
 void ChairGuard::handle_cast(const WcModeState& m, ChairGuardState& s) {
-    s.self = m.mode == system_wc_WcMode_WcMode_WC_AUTO;
+    s.drives = m.mode == system_wc_WcMode_WcMode_WC_AUTO ? ::guard::Drives::self : m.mode == system_wc_WcMode_WcMode_WC_ENGAGING ? ::guard::Drives::begins : ::guard::Drives::no;
     s.mode_ms = now_ns() / 1000000;
 }
 

@@ -26,5 +26,7 @@ message GuardState {
     float share = 8;
     uint32 plan_seq = 9;
     uint32 maps_lost = 10;
+    bool asked = 11;
+    uint32 ended_generation = 12;
 }
 

@@ -181,6 +181,8 @@ public:
 
     void handle_cast(const WcProposal& msg, WcArbiterState& s);
 
+    void handle_cast(const WcRequest& msg, WcArbiterState& s);
+
     void handle_cast(const MavHealth& msg, WcArbiterState& s);
 
     void handle_cast(const MavState& msg, WcArbiterState& s);

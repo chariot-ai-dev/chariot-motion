@@ -23,6 +23,7 @@ cc_library(
     copts = ["-std=c++17", "-fPIC"],
     deps = [
         "//guard:chair_guard",
+        "//guard:engage",
         "@chariot_spatial//ground:map_shelf",
         "@pero_theia//platform/runtime:runtime",
     ],
@@ -41,7 +42,14 @@ cc_library(
     ],
     deps = [
         "//guard:chair_guard",
+        "//guard:engage",
         "//src/guard/lib:guard_lib",
         "@chariot_contracts//include/chair:convert",
     ],
+)
+
+# For //guard:numbers_test, which reads them.
+filegroup(
+    name = "sources",
+    srcs = glob(["*.hh", "*.cc"]),
 )
