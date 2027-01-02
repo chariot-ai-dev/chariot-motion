@@ -31,7 +31,7 @@ void step(ChairGuard& node, ChairGuardState& s) {
     const uint64_t now = now_ns();
     const ::guard::Ask ask = s.engage.step(now, s.seen.permit, drives(s, now));
     if (ask != ::guard::Ask::none) {
-        WcRequest r{};
+        WcRequestCast r{};
         r.kind = ask == ::guard::Ask::engage ? system_wc_WcRequestKind_WcRequestKind_WC_REQ_ENGAGE : system_wc_WcRequestKind_WcRequestKind_WC_REQ_DISENGAGE;
         std::snprintf(r.source, sizeof r.source, "chair_guard");
         node.broadcast_ask_out_ask(r);

@@ -43,6 +43,11 @@ message WcRequest {
     string source = 2;
 }
 
+message WcRequestCast {
+    WcRequestKind kind = 1;
+    string source = 2;
+}
+
 message WcReply {
     bool ok = 1;
     string reason = 2;

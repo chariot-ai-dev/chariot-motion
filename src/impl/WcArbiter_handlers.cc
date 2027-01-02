@@ -23,7 +23,7 @@ void WcArbiter::init(WcArbiterState& s) {
     p.arm_timeout_ms = cfg.u32("arm_timeout_ms", uint32_t(p.arm_timeout_ms));
     s.arb = std::make_unique<::wc::Arbiter>(p);
     pg_join<WcProposal>();
-    pg_join<WcRequest>();
+    pg_join<WcRequestCast>();
     pg_join<MavHealth>();
     pg_join<MavState>();
     pg_join<MavEvent>();
@@ -83,7 +83,12 @@ void WcArbiter::handle_cast(const MavEvent& e, WcArbiterState& s) {
     if (ev != ::wc::mav::Ev::OTHER) s.arb->on_event(ev, mono_ms());
 }
 
-void WcArbiter::handle_cast(const WcRequest& req, WcArbiterState& s) { handle_call(req, s); }
+void WcArbiter::handle_cast(const WcRequestCast& m, WcArbiterState& s) {
+    if (m.kind != system_wc_WcRequestKind_WcRequestKind_WC_REQ_ENGAGE && m.kind != system_wc_WcRequestKind_WcRequestKind_WC_REQ_DISENGAGE) return;
+    WcRequest req{}; req.kind = m.kind;
+    std::snprintf(req.source, sizeof req.source, "%.*s", int(sizeof m.source - 1), m.source);
+    handle_call(req, s);
+}
 
 WcReply WcArbiter::handle_call(const WcRequest& req, WcArbiterState& s) {
     WcReply r{};

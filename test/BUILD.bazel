@@ -1,1 +1,16 @@
-exports_files(["check.hh"])
+
+
+NODES = [
+    "//src/guard/lib:ChairGuard.hh",
+    "//src/lib:WcArbiter.hh",
+    "//src/lib:WcCtrl.hh",
+    "//src/lib:WcTraj.hh",
+]
+
+cc_test(
+    name = "one_handler_test",
+    srcs = ["check.hh", "one_handler_test.cc"],
+    args = ["$(rootpath %s)" % n for n in NODES],
+    copts = ["-std=c++17", "-Wall", "-Wextra"],
+    data = NODES,
+)

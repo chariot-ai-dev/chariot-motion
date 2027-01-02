@@ -50,7 +50,7 @@ using StickState = system_drive_StickState;
 using DrivePlan = system_drive_DrivePlan;
 using DrivePermit = system_drive_DrivePermit;
 using WcModeState = system_wc_WcModeState;
-using WcRequest = system_wc_WcRequest;
+using WcRequestCast = system_wc_WcRequestCast;
 using WcProposal = system_wc_WcProposal;
 using CheckState = system_drive_CheckState;
 using GuardState = system_guard_GuardState;
@@ -218,7 +218,7 @@ public:
 
     // ---- send helpers — bodies in impl (the broadcast fan-out)
 
-    void broadcast_ask_out_ask(const WcRequest& msg);
+    void broadcast_ask_out_ask(const WcRequestCast& msg);
 
     void broadcast_prop_out_prop(const WcProposal& msg);
 
@@ -239,21 +239,21 @@ private:
 // Broadcast fan-out — OTP `[Pid ! Msg || Pid <- pg:get_members(group)]`. Defined
 // in the lib slice (auto-generated); the user touches handle_*/init in impl.
 
-inline void ChairGuard::broadcast_ask_out_ask(const WcRequest& msg) {
+inline void ChairGuard::broadcast_ask_out_ask(const WcRequestCast& msg) {
     // Ensure we're monitoring the group (OTP pg:monitor — idempotent), then cast
-    // `msg` to EACH watched member. group identity = msg_type_name<WcRequest>().
-    // The impl can call pg_members<WcRequest>() first to skip work when the list
+    // `msg` to EACH watched member. group identity = msg_type_name<WcRequestCast>().
+    // The impl can call pg_members<WcRequestCast>() first to skip work when the list
     // is empty (e.g. logcat stop-tailing) — this default just fans out to all.
-    pg_watch<WcRequest>();
+    pg_watch<WcRequestCast>();
     // encode into the thread's pg buffer + cast to each member; a drop is counted,
     // never silent, and a type too big for the wire does not build (PgClient.hh)
-#ifdef system_wc_WcRequest_size
+#ifdef system_wc_WcRequestCast_size
     // nanopb's max encoded size: a type the wire cannot carry does not build
-    static_assert(system_wc_WcRequest_size <= ::theia::runtime::kMaxPgPayload,
-                  "pg: WcRequest: nanopb max encoded size > kMaxPgPayload (65000 B): "
+    static_assert(system_wc_WcRequestCast_size <= ::theia::runtime::kMaxPgPayload,
+                  "pg: WcRequestCast: nanopb max encoded size > kMaxPgPayload (65000 B): "
                   "bound its repeated fields / strings smaller, or send it over RDS");
 #endif
-    pg_.encode_broadcast_members<WcRequest>(msg);
+    pg_.encode_broadcast_members<WcRequestCast>(msg);
 }
 
 inline void ChairGuard::broadcast_prop_out_prop(const WcProposal& msg) {

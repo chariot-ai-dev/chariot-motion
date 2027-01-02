@@ -45,6 +45,7 @@ namespace ara::wc {
 using WcRequest = system_wc_WcRequest;
 using WcReply = system_wc_WcReply;
 using WcProposal = system_wc_WcProposal;
+using WcRequestCast = system_wc_WcRequestCast;
 using MavHealth = system_mavlink_MavHealth;
 using MavState = system_mavlink_MavState;
 using MavEvent = system_mavlink_MavEvent;
@@ -181,7 +182,7 @@ public:
 
     void handle_cast(const WcProposal& msg, WcArbiterState& s);
 
-    void handle_cast(const WcRequest& msg, WcArbiterState& s);
+    void handle_cast(const WcRequestCast& msg, WcArbiterState& s);
 
     void handle_cast(const MavHealth& msg, WcArbiterState& s);
 

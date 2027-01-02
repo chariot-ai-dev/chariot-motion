@@ -54,14 +54,19 @@ message WcRequest {
     WcRequestKind kind
     string source [max_size:16]
 }
+// The same without an answer. A message of its own: a node has one handler for a message type, and this one must not take the call's place.
+message WcRequestCast {
+    WcRequestKind kind                  // ENGAGE or DISENGAGE, no other
+    string source [max_size:16]
+}
 message WcReply {
     bool   ok
     string reason [max_size:48]
     WcMode mode
 }
-// The same asked without an answer, by a program that must not wait: what came of it is in WcModeFeed.
+// Asked without an answer, by a program that must not wait: what came of it is in WcModeFeed.
 interface senderReceiver WcAskFeed {
-    data WcRequest ask
+    data WcRequestCast ask
 }
 interface clientServer WcCtlIf {
     operation Request(in p: WcRequest) returns WcReply
