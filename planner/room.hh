@@ -34,12 +34,11 @@ public:
 
     void row(double x, double y, double dx, double dy, int n, double* out) const override;      // the soft one
     // m from the chair's outline; negative: in it, or off the map. clear: nothing of either is in the driving box and kMore round it; slim: nor in
-    // the true shape (the outline and the circles the casters' wheels can swing in) with what the last check keeps there while parking, and kMore.
+    // the true shape (the outline and the circles the casters' wheels can swing in) with park_room and
+    // kMore more, never wider than the driving box.
     // The last check before the wheels refuses what comes into the box, or while parking into the shape: a way that does is none.
     struct Least { double edge, thing; bool clear = true, slim = true; };
-    static constexpr double kMore = 0.03;
-    static constexpr double kShape = 0.05;      // m round the true shape while parking: the last check's, until the table has it
-    static constexpr double kSwivelX = 0.630, kSwivelY = 0.280, kSwing = 0.162;     // m, measured: the casters' swivels, and how far the wheels reach from them
+    static constexpr double kMore = chair::num::plan_spare;
     Least at(double x, double y) const;         // strict, of a point in odom
     Least hull(const chair::Pose2&) const;      // strict, of the whole outline
     // the strict room of a point and the direction in which it grows, odom: for the solver's half-planes

@@ -28,7 +28,7 @@ struct Modes {
     std::array<One, 32> m{};
 };
 
-enum class Why : uint8_t { none, permit, old_generation, asked, no_goal, arrived, pose, map, tracks, view_old, no_way, person, speed, late, no_room };
+enum class Why : uint8_t { none, permit, old_generation, asked, no_goal, arrived, pose, map, tracks, view_old, no_way, person, speed, late, no_room, searching };
 
 struct Settings {
     bool share = true;                          // the way shared with people; false: straight along the line
@@ -56,6 +56,7 @@ public:
     void step(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, chair::Plan& out);
     void step(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, const Modes*, chair::Plan& out);
     const Trace& trace() const;
+    bool has_solver() const;                    // the optimal-control stage is built in
     void forget();                              // what it remembers of people and of its last plan
 
 private:

@@ -28,6 +28,7 @@ Manoeuvre::Manoeuvre() : large_(new Large) {}
 Manoeuvre::~Manoeuvre() = default;
 
 bool Manoeuvre::free(const Room& room, double x, double y, double h, double& least) const {
+    --left_;
     const Room::Least r = room.hull({x, y, h});
     if (r.edge < need_.edge || r.thing < need_.thing || !(to_pose_ ? r.slim : r.clear)) {
         // who begins with something in the box may leave it, and comes no nearer
@@ -72,13 +73,13 @@ void Manoeuvre::start_try(const Room& room) {
     large_->heap[0] = {0, 0};
     n_nodes_ = n_heap_ = 1; looked_ = 0;
     double beside, off;
-    begin_ = to_pose_ ? 0 : on(a_.x, a_.y, a_.heading, beside, off);
-    past_ = to_pose_ ? 0 : std::min(kPast, line_[n_line_ - 1][3] - begin_ - 0.1);           // the goal may be nearer
+    begin_ = to_pose_ || to_place_ ? 0 : on(a_.x, a_.y, a_.heading, beside, off);
+    past_ = to_pose_ || to_place_ ? 0 : std::min(kPast, line_[n_line_ - 1][3] - begin_ - 0.1);           // the goal may be nearer
 }
 
 bool Manoeuvre::along(const Room& room, const chair::Pose2& start, const double (*line)[2], int n) {
     forget();
-    to_pose_ = away_ = false; back_ = 4; start_ = a_ = start; n_line_ = 0;
+    to_pose_ = away_ = to_place_ = false; correct_ = kCorrects; back_ = 4; start_ = a_ = start; n_line_ = 0;
     double left = 0, gone = 0;
     for (int i = 0; i + 1 < n; ++i) {
         const double dx = line[i + 1][0] - line[i][0], dy = line[i + 1][1] - line[i][1], d = std::hypot(dx, dy);
@@ -93,14 +94,35 @@ bool Manoeuvre::along(const Room& room, const chair::Pose2& start, const double 
     return true;
 }
 
+bool Manoeuvre::to(const Room& room, const chair::Pose2& start, double x, double y) {
+    forget();
+    to_pose_ = away_ = false; to_place_ = true; correct_ = kCorrects; back_ = 1.5; start_ = a_ = start; b_ = {x, y, 0}; try_ = 0; looked_all_ = 0;
+    if (std::hypot(start.x - x, start.y - y) > 3.0) return false;
+    start_try(room);
+    state_ = State::runs;
+    return true;
+}
+
+bool Manoeuvre::back(const chair::Pose2* been, int n) {
+    forget();
+    if (n < 2) return false;
+    start_ = been[n - 1];
+    for (int i = n - 2; i >= 0; --i) {
+        const double ahead = (been[i].x - been[i + 1].x) * std::cos(been[i].heading) + (been[i].y - been[i + 1].y) * std::sin(been[i].heading);
+        put(been[i], ahead > 0 ? 1 : -1);
+    }
+    state_ = State::found;
+    return true;
+}
+
 bool Manoeuvre::into(const Room& room, const chair::Pose2& start, const chair::Pose2& goal, bool nearly) {
     forget();
     if (std::hypot(start.x - goal.x, start.y - goal.y) > 7.0) return false;
-    to_pose_ = true; away_ = true; back_ = 1.5; start_ = start; a_ = goal; b_ = start; try_ = 0; looked_all_ = 0;
+    to_pose_ = true; away_ = true; to_place_ = false; back_ = 1.5; start_ = start; a_ = goal; b_ = start; try_ = 0; looked_all_ = 0;
     const Room::Least r = room.hull(goal);      // it must have room to stand there
-    if (r.edge < num::road_stop || r.thing < kNear || !(to_pose_ ? r.slim : r.clear)) { state_ = State::failed; return false; }
-    if (nearly && correct(room)) { state_ = State::found; return true; }
-    start_try(room);
+    if (r.edge < num::road_stop || r.thing < kNear || !r.slim) { state_ = State::failed; return false; }
+    correct_ = nearly ? 0 : kCorrects;          // these first
+    if (!nearly) start_try(room);
     state_ = State::runs;
     return true;
 }
@@ -155,32 +177,31 @@ bool Manoeuvre::shot(const Room& room, const Node& q, const chair::Pose2& goal, 
     return false;
 }
 
-// Out of the place a little way and straight in again: a shorter piece is lost in the error of its own place.
-bool Manoeuvre::correct(const Room& room) {
-    const bool was = away_;
-    away_ = false;
+// Out of the place a little way and straight in again: a shorter piece is lost in the error of its own place. One of the kCorrects such ways.
+bool Manoeuvre::correct(const Room& room, int which) {
+    constexpr double kOut[] = {0.6, -0.6, 0.45, -0.45, 0.3, -0.3};
+    const double d = kOut[which % 6];
+    away_ = false;                              // here it is looked for the way it is driven
     now_ = room.hull(start_);
-    for (int k : {0, 1})
-        for (double d : {0.6, -0.6, 0.45, -0.45, 0.3, -0.3}) {
-            const chair::Pose2 out{a_.x + d * std::cos(a_.heading), a_.y + d * std::sin(a_.heading), a_.heading};
-            need_ = {kTries[k].edge, kTries[k].thing};
-            int n = 0;
-            n_legs_ = n_poses_ = 0;
-            if (!shot(room, {float(start_.x), float(start_.y), float(start_.heading), 0, -1, 9}, out, 0.05, 2, n)) continue;
-            for (int i = 0; i < n; ++i) put(shot_[i].p, shot_[i].kind);
-            bool good = true; double least = 9;
-            const int m = int(std::ceil(std::abs(d) / 0.05));
-            for (int i = 1; i <= m && good; ++i) {
-                const double f = d * (1 - double(i) / m);
-                const chair::Pose2 p{a_.x + f * std::cos(a_.heading), a_.y + f * std::sin(a_.heading), a_.heading};
-                good = free(room, p.x, p.y, p.heading, least);
-                put(p, d > 0 ? -1 : 1);
-            }
-            if (good) return true;
-        }
+    need_ = {kTries[which / 6].edge, kTries[which / 6].thing};
+    const chair::Pose2 out{a_.x + d * std::cos(a_.heading), a_.y + d * std::sin(a_.heading), a_.heading};
+    int n = 0;
     n_legs_ = n_poses_ = 0;
-    away_ = was;
-    return false;
+    bool good = shot(room, {float(start_.x), float(start_.y), float(start_.heading), 0, -1, 9}, out, 0.05, 2, n);
+    if (good) {
+        for (int i = 0; i < n; ++i) put(shot_[i].p, shot_[i].kind);
+        double least = 9;
+        const int m = int(std::ceil(std::abs(d) / 0.05));
+        for (int i = 1; i <= m && good; ++i) {
+            const double f = d * (1 - double(i) / m);
+            const chair::Pose2 p{a_.x + f * std::cos(a_.heading), a_.y + f * std::sin(a_.heading), a_.heading};
+            good = free(room, p.x, p.y, p.heading, least);
+            put(p, d > 0 ? -1 : 1);
+        }
+    }
+    away_ = true;
+    if (!good) n_legs_ = n_poses_ = 0;
+    return good;
 }
 
 void Manoeuvre::finish(int at, int shots) {
@@ -207,7 +228,13 @@ Manoeuvre::State Manoeuvre::go_on(const Room& room, int looks) {
     const auto later = [](const Item& a, const Item& b) { return a.f > b.f; };
     auto& node = large_->node; auto& heap = large_->heap;
     double beside, off;
-    for (; looks > 0; --looks) {
+    left_ = looks;
+    for (; correct_ < kCorrects && left_ > 0; ++correct_) {
+        if (correct(room, correct_)) return state_ = State::found;
+        if (correct_ + 1 == kCorrects) start_try(room);
+    }
+    while (left_ > 0) {
+        --left_;
         if (!n_heap_ || looked_ >= kMostLooked[try_] || n_nodes_ + 8 > kNodes || n_heap_ + 8 > kNodes) {
             if (++try_ >= int(std::size(kTries))) return state_ = State::failed;
             start_try(room);
@@ -224,7 +251,8 @@ Manoeuvre::State Manoeuvre::go_on(const Room& room, int looks) {
             int n = 0;
             if (shot(room, q, b_, step_, 9, n)) { finish(at, n); return state_; }
         }
-        if (!to_pose_ && on(q.x, q.y, q.h, beside, off) - begin_ >= past_ && beside < 0.5 && off < 0.6) { finish(at, 0); return state_; }
+        if (to_place_ && at && std::hypot(q.x - b_.x, q.y - b_.y) < 0.12) { finish(at, 0); return state_; }
+        if (!to_pose_ && !to_place_ && on(q.x, q.y, q.h, beside, off) - begin_ >= past_ && beside < 0.5 && off < 0.6) { finish(at, 0); return state_; }
         for (const auto& m : moves) {
             const double ds = m.kind * step_, dh = m.bend * ds, mid = q.h + dh / 2;
             Node p{float(q.x + ds * std::cos(mid)), float(q.y + ds * std::sin(mid)), float(q.h + dh), 0, at, int8_t(m.kind)};
@@ -239,7 +267,7 @@ Manoeuvre::State Manoeuvre::go_on(const Room& room, int looks) {
             *was = n_nodes_;
             node[n_nodes_] = p;
             double f = cost;
-            if (to_pose_) f += std::hypot(b_.x - p.x, b_.y - p.y);
+            if (to_pose_ || to_place_) f += std::hypot(b_.x - p.x, b_.y - p.y);
             else { const double s = on(p.x, p.y, p.h, beside, off); f += std::max(0.0, past_ - (s - begin_)) + 0.5 * std::max(0.0, beside - 0.5); }
             heap[n_heap_++] = {float(f), n_nodes_++};
             std::push_heap(heap.begin(), heap.begin() + n_heap_, later);

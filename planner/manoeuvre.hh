@@ -24,15 +24,20 @@ public:
     ~Manoeuvre();
     // On along a line (places of the outline's middle), at least kPast m of it, behind what is narrow.
     bool along(const Room&, const chair::Pose2& start, const double (*line)[2], int n);
+    // base_link to a place near by, whichever way it looks then.
+    bool to(const Room&, const chair::Pose2& start, double x, double y);
+    // Back along the places it came by, the newest last: out again the way it went in.
+    bool back(const chair::Pose2* been, int n);
     // Into a pose, exactly. correct: it is nearly there: a little out and straight in again, if that is enough.
     bool into(const Room&, const chair::Pose2& start, const chair::Pose2& goal, bool correct);
-    State go_on(const Room&, int looks);        // looks: poses taken up in this portion
+    State go_on(const Room&, int looks);        // one portion: so many looks at the whole outline, and at most the few hundred more of a last shot
     State state() const { return state_; }
     void forget() { state_ = State::none; n_legs_ = 0; }
     int legs() const { return n_legs_; }
     const Leg& leg(int i) const { return legs_[i]; }
     const chair::Pose2* poses(const Leg& l) const { return poses_.data() + l.from; }
     int looked() const { return looked_all_; }
+    const chair::Pose2& start() const { return start_; }        // where it stood when the search began: it holds from there only
 
 private:
     static constexpr double kPast = 2.6;
@@ -47,11 +52,14 @@ private:
     bool shot(const Room&, const Node&, const chair::Pose2& goal, double step, int pieces, int& n);
     void finish(int at, int shot_poses);
     void put(const chair::Pose2&, int kind);
-    bool correct(const Room&);
+    bool correct(const Room&, int which);
+    static constexpr int kCorrects = 12;
 
     State state_ = State::none;
     chair::Pose2 a_, b_, start_;                // it searches from a_ to b_; away: from the goal out to the start, driven the other way round
-    bool to_pose_ = false, away_ = false;
+    bool to_pose_ = false, away_ = false, to_place_ = false;
+    int correct_ = kCorrects;                   // the next short correction to look at; kCorrects: none left
+    mutable int left_ = 0;                      // looks left in this portion
     int try_ = 0, n_nodes_ = 0, n_heap_ = 0, looked_ = 0, looked_all_ = 0, n_line_ = 0, n_legs_ = 0, n_poses_ = 0;
     double step_ = 0.1, turn_ = 0.0625, begin_ = 0, past_ = 0, back_ = 4;
     Need need_{};

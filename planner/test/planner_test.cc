@@ -83,7 +83,7 @@ TEST(no_permission_is_a_stop) {
     CHECK(wrong([](World& w) { w.permit.v_max = -1; }) == Why::asked);
     CHECK(wrong([](World& w) { w.permit.has_goal = false; }) == Why::no_goal);
     CHECK(wrong([](World& w) { w.permit.goal.x = NaN; }) == Why::no_goal);
-    CHECK(wrong([](World& w) { w.permit.goal = {0.4, 0, 0}; w.pose.v = 0; }) == Why::arrived);
+    CHECK(wrong([](World& w) { w.permit.goal = {0.2, 0, 0}; w.pose.v = 0; }) == Why::arrived);
 }
 TEST(a_bad_pose_is_a_stop) {
     CHECK(wrong([](World& w) { w.pose.t_ns = 0; }) == Why::pose);
@@ -138,7 +138,7 @@ TEST(drives_to_the_goal) {
     w.at(0, 0, 0); w.to(12, 1);
     for (int i = 0; i < 200 && !(p.trace().why == Why::arrived && w.pose.v == 0); ++i) w.step(p);
     CHECK(p.trace().why == Why::arrived);
-    CHECK_NEAR(std::hypot(w.pose.p.x + 0.34 - 12, w.pose.p.y - 1), 0, 0.4);
+    CHECK_NEAR(std::hypot(w.pose.p.x - 12, w.pose.p.y - 1), 0, 0.3);
     CHECK(w.fastest > 1.4); CHECK(w.fastest < 1.52);
 }
 TEST(slow_and_creep_are_limits) {
@@ -157,6 +157,17 @@ TEST(turns_like_a_car) {
     CHECK(p.trace().why == Why::arrived);
     CHECK(sharpest < 1 / num::turn_radius_min + 0.1);
 }
+TEST(comes_to_goals_all_around) {                // with base_link, and stays there
+    for (int k = 0; k < 40; ++k) {
+        Planner p; World w;
+        const double a = 2.399 * k, r = 1.5 + 0.4 * (k % 23), x = r * std::cos(a), y = r * std::sin(a);
+        w.at(0, 0, 0); w.to(x, y);
+        int stood = 0;
+        for (int i = 0; i < 400 && stood < 30; ++i) { w.step(p); stood = p.trace().why == Why::arrived && w.pose.v == 0 ? stood + 1 : 0; }
+        CHECK(stood == 30);
+        CHECK(std::hypot(w.pose.p.x - x, w.pose.p.y - y) < 0.32);
+    }
+}
 TEST(round_a_thing) {
     Planner p; World w;
     w.ground = [](double x, double y) { return std::abs(y) > 2.5 || (std::abs(x - 4) < 0.4 && std::abs(y) < 0.5) ? wall() : Cell{}; };
@@ -165,6 +176,9 @@ TEST(round_a_thing) {
     for (int i = 0; i < 200 && p.trace().why != Why::arrived; ++i) { w.step(p); least = std::min(least, w.room(thing)); }
     CHECK(p.trace().why == Why::arrived);
     CHECK(least > 0.05);
+    for (int i = 0; i < 60; ++i) w.step(p);     // and there it stays
+    CHECK(p.trace().why == Why::arrived && w.pose.v == 0);
+    CHECK(std::hypot(w.pose.p.x - 8, w.pose.p.y) < 0.35);                           // within what the rules call there
 }
 TEST(keeps_off_the_road) {
     Planner p; World w;
