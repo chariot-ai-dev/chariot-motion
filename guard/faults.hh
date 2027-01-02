@@ -45,7 +45,7 @@ public:
     // command that is wished for, not with the one that was cut.
     Cap step(uint64_t now_ns, const chair::PoseAt&, uint64_t map_ns, uint32_t map_epoch, const Views&, uint64_t tracks_ns, uint32_t tracks_epoch,
              float v, float w);
-    void start() { latched_ = Fault::none; bad_ns_ = slow_ns_ = 0; }
+    void start() { latched_ = Fault::none; bad_ns_ = 0; }      // not slow_ns_: what is slow would stay slow without it
 
 private:
     FaultSettings s_;
