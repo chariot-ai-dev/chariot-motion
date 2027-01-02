@@ -258,11 +258,13 @@ public:
                 acts_.clear();
                 // the operator owns the chair in OVERRIDE: only our claim is dropped, no mode is forced
                 acts_.push_back(mode_ == Mode::OVERRIDE ? MavAct::RELEASE : MavAct::DISENGAGE);
+                if (mode_ != Mode::OVERRIDE && yield_is_over()) acts_.push_back(MavAct::RELEASE);
                 set(Mode::MANUAL, "disengaged"); return "";
             case Req::DISARM:
                 if (mode_ == Mode::ESTOP) return "ESTOP: release first";
                 acts_.clear();
                 if (mode_ != Mode::OVERRIDE) acts_.push_back(MavAct::DISENGAGE);
+                if (yield_is_over()) acts_.push_back(MavAct::RELEASE);
                 acts_.push_back(MavAct::DISARM);
                 set(Mode::MANUAL, "disarmed"); return "";
             case Req::ENGAGE:
@@ -392,6 +394,10 @@ public:
 
 private:
     enum class Phase : uint8_t { START, HOLD, ARM, ENGAGE };
+    // The connector keeps a yield until somebody releases it, and refuses to arm meanwhile; a DISENGAGE does not end it. After the
+    // controller's brake there can be one without our OVERRIDE: the brake's report and the HOLD come in either order. In another
+    // mode than HOLD somebody has the chair by hand: then it stays.
+    bool yield_is_over() const { return drive_ == mav::Drive::YIELDED && rover_mode_ == mav::HOLD; }
     bool fresh(uint64_t now) const { return have_health_ && now - health_ms_ <= p_.health_timeout_ms; }
     void set(Mode m, std::string why) { mode_ = m; reason_ = std::move(why); }
     void goto_phase(Phase p, uint64_t now) { phase_ = p; phase_ms_ = now; }
