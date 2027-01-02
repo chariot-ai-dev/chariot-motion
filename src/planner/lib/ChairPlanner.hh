@@ -46,6 +46,7 @@ using PoseOdom = system_drive_PoseOdom;
 using GroundMapHeader = system_drive_GroundMapHeader;
 using TrackSet = system_drive_TrackSet;
 using DrivePermit = system_drive_DrivePermit;
+using GuardState = system_guard_GuardState;
 using DrivePlan = system_drive_DrivePlan;
 using PlannerState = system_planner_PlannerState;
 
@@ -183,6 +184,8 @@ public:
     void handle_cast(const TrackSet& msg, ChairPlannerState& s);
 
     void handle_cast(const DrivePermit& msg, ChairPlannerState& s);
+
+    void handle_cast(const GuardState& msg, ChairPlannerState& s);
 
 
 

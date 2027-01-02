@@ -27,6 +27,7 @@
 #include "system/planner/planner.pb.h"
 
 #include "system/drive/drive.pb.h"
+#include "system/guard/guard.pb.h"
 
 
 
@@ -45,6 +46,10 @@ THEIA_DECLARE_REMOTE_CODEC(system_drive_TrackSet)
 #ifndef THEIA_CODEC_system_drive_DrivePermit
 #define THEIA_CODEC_system_drive_DrivePermit
 THEIA_DECLARE_REMOTE_CODEC(system_drive_DrivePermit)
+#endif
+#ifndef THEIA_CODEC_system_guard_GuardState
+#define THEIA_CODEC_system_guard_GuardState
+THEIA_DECLARE_REMOTE_CODEC(system_guard_GuardState)
 #endif
 #ifndef THEIA_CODEC_system_drive_DrivePlan
 #define THEIA_CODEC_system_drive_DrivePlan

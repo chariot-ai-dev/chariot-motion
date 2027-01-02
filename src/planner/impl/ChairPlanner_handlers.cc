@@ -50,6 +50,7 @@ void ChairPlanner::init(ChairPlannerState& s) {
     pg_join<GroundMapHeader>();
     pg_join<TrackSet>();
     pg_join<DrivePermit>();
+    pg_join<GuardState>();
     ::theia::runtime::send_after(::theia::runtime::process_timers(), kTickMs, *this, "tick");
 }
 
@@ -71,5 +72,6 @@ void ChairPlanner::handle_cast(const GroundMapHeader& m, ChairPlannerState& s) {
 
 void ChairPlanner::handle_cast(const TrackSet& m, ChairPlannerState& s) { s.tracks = ::chair::from(m); }
 void ChairPlanner::handle_cast(const DrivePermit& m, ChairPlannerState& s) { s.permit = ::chair::from(m); }
+void ChairPlanner::handle_cast(const GuardState& m, ChairPlannerState& s) { s.core->guard_lets(m.v_max); }
 
 }  // namespace ara::planner

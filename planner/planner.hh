@@ -59,6 +59,10 @@ public:
 
     void step(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, chair::Plan& out);
     void step(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, const Modes*, chair::Plan& out);
+    // What the guard before the wheels lets through now, m/s (system.guard GuardState v_max): it cuts every command to that, whatever is planned, so the way is
+    // planned for no more. Only ever slower than the permission. The last word stays until the next; never said: the permission alone, as the guard cuts all the same.
+    // Nothing, or nonsense: it stands now, and how fast it may go after that is not known: slow.
+    void guard_lets(float v_max);
     // That step took too long: of its plan only the way to stop is left, and it says so. The next step goes on as if nothing had been.
     void too_late(chair::Plan& out);
     const Trace& trace() const;

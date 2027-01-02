@@ -86,6 +86,7 @@ struct Planner::Inside {
     Why lets_cross(const State&, double wish, Bounds&, chair::Plan&, bool& laned, Drive&, Why);
     int led = 0;                                // steps for which the line has led on from a manoeuvre's last piece
     bool for_person = false;                    // what the permit allows less is for a person
+    double lets = num::speed_max;               // m/s: what the guard lets through, whatever is allowed
     double chosen = -1;                         // m/s: the speed at which it lets somebody cross; < 0: nobody crosses
     // since when it drives with something in the box, and how much room there was then. Until it is clear again, or a manoeuvre begins from there.
     bool in_box = false; double in_gone = 0, in_thing = 0, in_edge = 0; chair::Pose2 in_at;
@@ -555,7 +556,7 @@ void Planner::step(uint64_t now, const chair::PoseAt& pose, const chair::MapView
     rest(s, mapped ? &in.room : nullptr, in.who.data(), in.n_who, out);         // first of all, and it stays if nothing better comes
     Bounds most;
     if (why == Why::none) {
-        double wish = std::min(double(permit.v_max), num::speed_max);
+        double wish = std::min(double(permit.v_max), in.lets);
         if (permit.command != Command::back_up && permit.command != Command::yield) in.backs = false;
         if (permit.command != Command::yield) in.yield_ns = 0;
         if (permit.command != Command::park) in.parks = false;
@@ -594,6 +595,8 @@ void Planner::step(uint64_t now, const chair::PoseAt& pose, const chair::MapView
     out.solve_ms = float(spent());
     in.trace.why = why;
 }
+
+void Planner::guard_lets(float v_max) { in_->lets = v_max > 0 ? std::min(double(v_max), num::speed_max) : num::speed_slow; }
 
 void Planner::too_late(chair::Plan& out) {
     out.n_way = 0; out.result = chair::PlanResult::late;

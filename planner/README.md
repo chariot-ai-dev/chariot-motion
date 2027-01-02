@@ -1,6 +1,6 @@
 # planner
 
-The chair's planner (CH-DES-010): from the pose, the ground map, the tracks and the rules' permission to a way with speeds, and always a way to come to rest.
+The chair's planner (CH-DES-010): from the pose, the ground map, the tracks, the rules' permission and what the guard lets through to a way with speeds, and always a way to come to rest.
 
 | | |
 |---|---|
@@ -21,7 +21,7 @@ What holds for every plan:
 - A way is looked for with `plan_spare` more room than the last check asks, and driven while a third of it is left.
 - `searching` is not `no_room`: the first says that it has not finished looking, or looks anew from elsewhere; only the second is an answer.
 - Somebody who crosses may give no way. The speeds are compared by how near they would come in the next 3 s, the seconds included in which the chair stands. It drives on only
-  if that leaves them 0.20 m, and never faster than the permission.
+  if that leaves them 0.20 m, and never faster than the permission and the guard's cap.
 - Asked to yield, with no way aside, it goes back 0.4 m as one leg: only after it has stood asked for a second, with at least 0.3 m free, over what it sees now,
   and with nobody waiting behind. From standstill a way ahead never begins backwards.
 - Where it finds no way on, it goes back up to 2 m over the ground it came by, and tries from there: three times at one place, only over what it sees now, and

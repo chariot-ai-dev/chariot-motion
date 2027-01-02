@@ -2,10 +2,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <deque>
 #include <limits>
 #include <new>
 #include <random>
 
+#include "guard/chair_guard.hh"
 #include "planner/motion.hh"
 #include "planner/test/world.hh"
 #include "test/check.hh"
@@ -168,6 +170,47 @@ TEST(comes_to_goals_all_around) {                // with base_link, and stays th
         CHECK(stood == 30);
         CHECK(std::hypot(w.pose.p.x - x, w.pose.p.y - y) < 0.32);
     }
+}
+// The views get old in the middle of the curve, or are so from the start, and the guard cuts every command to slow while the permission still says 1.5 m/s. The chair
+// runs behind its commands. It gets there all the same, by the plans' own bends, and no plan is for more than is let through once the chair has slowed down to it.
+TEST(the_guard_lets_less_through_than_is_allowed) {
+    for (const double from : {0.0, 2.5}) for (const double until : {99.0, 6.0}) for (auto [gx, gy] : {std::pair{8.0, 5.0}, std::pair{4.0, 3.0}}) {
+        Planner p; guard::ChairGuard g; World w; chair::Plan plan, next;
+        std::deque<std::pair<double, double>> sent(7, {0.0, 0.0});
+        double x = 0, y = 0, h = 0, v = 0, turn = 0, over = 0, slow_for = 0, t = 0;
+        const uint64_t t0 = w.now; float lets = 1.5f; bool there = false;
+        w.to(gx, gy);
+        for (int k = 0; k < 1500 && !there; ++k, t = k * 0.02) {
+            w.now = t0 + uint64_t(k) * 20 * kMs; w.at(x, y, h, v, turn);
+            slow_for = lets < 1 ? slow_for + 0.02 : 0;
+            if (k % 5 == 0) {
+                w.look(); p.guard_lets(lets); p.step(w.now, w.pose, w.map, w.tracks, w.permit, next);
+                if (slow_for > 2.0) for (uint32_t i = 0; i < next.n_way; ++i) over = std::max(over, double(next.way[i].v) - lets);
+            }
+            if (k % 5 == 2) plan = next;
+            guard::Seen s; s.pose = w.pose; s.pose.t_ns = w.now; s.map = w.map; s.tracks = w.tracks; s.plan = plan; s.permit = w.permit; s.views.n = 4;
+            constexpr float yaw[4] = {0.44f, -0.44f, 2.44f, -2.44f};
+            const uint64_t old = (t >= from && t < until ? 220 : 120) * kMs;
+            for (uint32_t i = 0; i < 4; ++i) s.views.v[i] = {i, yaw[i], 0.87f, w.now - old, true};
+            const guard::Out o = g.step(w.now, s, false);
+            lets = o.cap.v;
+            sent.push_back({o.v, o.w}); sent.pop_front();
+            v += (sent.front().first - v) * 0.02 / 0.12; turn += (sent.front().second - turn) * 0.02 / 0.12;
+            x += v * 0.02 * std::cos(h); y += v * 0.02 * std::sin(h); h = wrap(h + turn * 0.02);
+            there = p.trace().why == Why::arrived && std::abs(v) < 0.01;
+        }
+        CHECK(there); CHECK(t < 22); CHECK(std::hypot(x - gx, y - gy) < 0.32); CHECK(over < 0.02);
+    }
+}
+TEST(a_word_of_the_guard_is_only_ever_slower) {
+    const auto fastest = [](float lets, float may) {
+        Planner p; World w; w.at(0, 0, 0); w.to(12, 0); w.permit.v_max = may; p.guard_lets(lets);
+        for (int i = 0; i < 40; ++i) w.step(p);
+        return w.fastest;
+    };
+    CHECK(fastest(1.5f, 0.3f) < 0.31); CHECK(fastest(9.0f, 1.5f) < num::speed_max + 0.02); CHECK(fastest(0.3f, 1.5f) < 0.31);
+    for (const float none : {0.0f, -1.0f, NaN}) CHECK(fastest(none, 1.5f) < num::speed_slow + 0.01);      // it stands now: how fast after that, nobody has said
+    CHECK(fastest(0.0f, 0.2f) < 0.21);
 }
 // A step that took too long (who runs the planner says so): of its plan only the way to stop is left. Then it goes on as if nothing had been.
 TEST(a_late_step_is_a_stop_and_no_more) {

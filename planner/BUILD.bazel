@@ -48,7 +48,7 @@ cc_test(
     size = "large",  # under a minute of CPU, but a loaded machine takes its time
     srcs = ["test/planner_test.cc", "//test:check.hh"],
     copts = ["-std=c++17"],
-    deps = [":planner", ":world"],
+    deps = [":planner", ":world", "//guard:chair_guard"],
 )
 
 # the sharing of the way gives the same answers as the reference in Python

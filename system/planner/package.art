@@ -1,9 +1,10 @@
 // planner: from what is known to a way in space and time (CH-DES-010):
-//   ChairPlanner  10 Hz: pose, ground map, tracks and the rules' permission -> DrivePlan: a way, or none, and always a way to come to rest.
+//   ChairPlanner  10 Hz: pose, ground map, tracks the rules' permission and the guard's cap -> DrivePlan: a way, or none, and always a way to come to rest.
 // The logic is //planner (planner.hh), tested without Theia. Its numbers are chair/numbers.hh: no parameters here.
 package system.planner
 
 import system.drive.*
+import system.guard.*
 
 enum PlannerWhy {                   // why there is no way along
     PLANNER_WHY_NONE       = 0
@@ -50,6 +51,7 @@ node atomic ChairPlanner {
         receiver map_in    requires GroundMapFeed
         receiver tracks_in requires TrackFeed
         receiver permit_in requires DrivePermitFeed
+        receiver guard_in  requires GuardFeed           // what it lets through now: no more is planned. The guard never listens to the planner for that
         sender   plan_out  provides DrivePlanFeed
         sender   state_out provides PlannerFeed
     }
