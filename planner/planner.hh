@@ -1,0 +1,66 @@
+// planner.hh: the chair's planner (CH-DES-010). From the pose, the ground map, the tracks and the rules' permission to a way with
+// speeds for the next seconds, AND ALWAYS a way to come to rest.
+//
+// No Theia, no protobuf, no I/O; nothing is allocated after construction, nothing is thrown. Time comes in as now_ns. The one clock
+// that is read is the stopwatch of the deadline (Settings::watch); it never decides what is old.
+//
+//   planner::Planner p;
+//   p.step(now_ns, pose, map, tracks, permit, plan);      // ten times a second
+//
+// out.result: good: `way` may be driven. stop: nothing is to be driven (no permission, arrived, something old, no way free): only `stop` is valid
+//             and n_way is 0. late, fail: the same, because the deadline passed or something went wrong inside.
+// out.stop is valid whatever the input was. It begins at the pose predicted to now_ns. If there is a way, it leads along that way.
+// Points are of base_link (the rear axle's middle) in odom; t counts from out.t_ns = now_ns.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <memory>
+
+#include "chair/chair.hh"
+
+namespace planner {
+
+// How likely each motion of a person is, by track: on as now, a step to their left, to their right, stops. Optional: without it
+// the planner keeps its own filter for each track. It is to come from tracks::Tracker.
+struct Modes {
+    struct One { uint32_t id = 0; std::array<float, 4> p{}; };
+    uint32_t n = 0;
+    std::array<One, 32> m{};
+};
+
+enum class Why : uint8_t { none, permit, old_generation, asked, no_goal, arrived, pose, map, tracks, view_old, no_way, person, speed, late };
+
+struct Settings {
+    bool share = true;                          // the way shared with people; false: straight along the line
+    bool solve = true;                          // the optimal-control stage, if the solver is built in
+    uint32_t uses = 1u << uint32_t(chair::Use::sidewalk);      // ground uses it may drive on by itself, bit = chair::Use
+    uint64_t (*watch)() = nullptr;              // ns, monotonic; null: CLOCK_MONOTONIC
+};
+
+struct Trace {                                  // of the last step, for the log and the tests
+    Why why = Why::none;
+    bool solved = false, manoeuvres = false;    // the way is the solver's; it is a manoeuvre's
+    int solver_status = -1, iterations = 0;
+    float guess_ms = 0, solver_ms = 0;          // until the candidate; in the solver
+    float pace = 0;                             // m/s, chosen by the sharing
+    uint32_t person = 0;                        // track it makes room for, 0: none
+};
+
+class Planner {
+public:
+    explicit Planner(const Settings& = {});
+    ~Planner();
+    Planner(const Planner&) = delete;
+    Planner& operator=(const Planner&) = delete;
+
+    void step(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, chair::Plan& out);
+    void step(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, const Modes*, chair::Plan& out);
+    const Trace& trace() const;
+    void forget();                              // what it remembers of people and of its last plan
+
+private:
+    struct Inside;
+    std::unique_ptr<Inside> in_;
+};
+
+}  // namespace planner
