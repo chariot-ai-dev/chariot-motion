@@ -326,7 +326,7 @@ Drive drive(const State& s, const Lane& lane, const Bounds& most, const Room& ro
                 const int i = std::min(int(f), end), j = std::min(i + 1, end);
                 const double may = std::sqrt(std::max(0.0, allowed[i] * allowed[i] + (f - i) * (allowed[j] * allowed[j] - allowed[i] * allowed[i])));
                 double v = std::min(u + num::accel_max * dt, may);
-                if (v > most.v) v = std::max(most.v, std::min(v, u - num::decel_comfort * dt));             // a wish: reached by a planned braking
+                if (v > most.v) v = std::max(most.v, std::min(v, u - (most.hard ? num::decel_sure : num::decel_comfort) * dt));             // a wish: reached by a planned braking
                 v = std::max(v, u - num::decel_sure * dt);
                 at += 0.5 * (u + v) * dt; u = v;
             }
@@ -343,9 +343,11 @@ Drive drive(const State& s, const Lane& lane, const Bounds& most, const Room& ro
                 const double t = k * kDt, px = who[i].x + who[i].vx * t, py = who[i].y + who[i].vy * t;
                 if (std::abs(px - p.x) > 2 || std::abs(py - p.y) > 2) continue;
                 const double far = gap(p, px, py, who[i].r, ahead);
-                if (far >= num::person_slow || !nears(s.p, far, px, py, who[i].r)) continue;
+                if (far >= num::person_slow) continue;
+                const bool alone = !nears(s.p, far, px, py, who[i].r);                                                // they come as near to a chair that stands
+                if (alone && !most.comes) continue;
                 if (far > gap({s.p.x, s.p.y, s.p.heading}, who[i].x, who[i].y, who[i].r, now) - 0.01) continue;      // no nearer than now: it may leave them
-                const double may = stands_for(p, px, py, who[i].r) ? 0.0 : by_person(far, most.v);
+                const double may = alone ? std::max(num::speed_creep, by_person(far, most.v)) : stands_for(p, px, py, who[i].r) ? 0.0 : by_person(far, most.v);
                 if (fast[k] <= may + 0.02) continue;
                 const int i0 = int(gone[k] / Lane::kStep), i1 = std::min(end, i0 + 6);
                 if (may == 0) { end = std::max(0, std::min(end, i0 - (round > 6 ? 3 : 1))); cap[end] = 0; d.held = Held::person; d.who = who[i].id; }

@@ -41,7 +41,8 @@ void steer(const State&, const chair::Pose2* leg, int n, int dir, int& from, Lan
 // came: back along the way it came by: the room round the outline counts as ever, the spare round the box does not, for it was there
 // since, thing, edge: it drives with something in the box already, for so many m, and had so much room when that began. Measured anew at every step the room
 // would be a little less each time, and that taken for what it began with: so it would slide along a thing, nearer and nearer.
-struct Bounds { double v = 0; bool manoeuvre = false, parks = false, came = false; double since = 0, thing = 1e9, edge = 1e9; };                // m/s, at most; a manoeuvre is at creep speed all the way; parks: the true shape is kept clear, not the driving box
+// comes: slower beside people as well who come by themselves; hard: down to v with decel_sure.
+struct Bounds { double v = 0; bool manoeuvre = false, parks = false, came = false; double since = 0, thing = 1e9, edge = 1e9; bool comes = false, hard = false; };                // m/s, at most; a manoeuvre is at creep speed all the way; parks: the true shape is kept clear, not the driving box
 enum class Held : uint8_t { no, thing, edge, person };
 struct Drive {
     bool ok = false;                            // false: it cannot even stop before what is in the way

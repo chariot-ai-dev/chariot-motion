@@ -344,6 +344,30 @@ TEST(does_not_slide_along_a_thing) {
     std::printf("  %d of %d there, in %d of them nearer than 0.15 m for a while, never nearer than %.3f m\n", there, n, close, least);
     CHECK(close > 5);
 }
+// Settings::comes, off unless asked for: slower in time beside somebody who comes up from the side by himself, and down to what the rules allow for a person with
+// decel_sure, not as for a wish.
+TEST(slower_in_time_beside_who_comes_by_himself) {
+    double faster[2] = {0, 0}, later[2] = {0, 0};
+    for (int on = 0; on < 2; ++on) {
+        planner::Settings set; set.comes = on;
+        const double who[][5] = {{0.46, 1.24, 1.24, -1.21, -0.95}, {1.16, 1.98, 1.55, -1.20, -1.06}, {0.48, 0.73, 1.01, -0.89, -0.67}, {0.42, 1.82, -1.68, -1.04, 0.90}};      // the chair's speed; where they are, and how they walk
+        for (const auto& o : who) {
+            Planner p(set); World w; w.at(0, 0, 0, o[0]); w.to(7, 0); w.people = {{o[1], o[2], o[3], o[4], 4}};
+            w.look(); p.step(w.now, w.pose, w.map, w.tracks, w.permit, w.plan);
+            CHECK(stop_is_right(w.plan, w.pose.p, w.pose.v, w.pose.w));
+            for (uint32_t i = 0; i < w.plan.n_way; ++i) {
+                const auto& q = w.plan.way[i]; double ahead;
+                const double far = planner::gap({q.x, q.y, q.heading}, o[1] + o[3] * q.t, o[2] + o[4] * q.t, 0.25, ahead), may = far < num::person_creep ? num::speed_creep : far < num::person_slow ? num::speed_slow : 9.0;
+                faster[on] = std::max(faster[on], q.v - std::max(may, o[0] - num::decel_sure * q.t));
+            }
+        }
+        Planner p(set); World w; w.at(0, 0, 0, 1.2); w.to(7, 0); w.permit.v_max = 0.5f; w.permit.reason = chair::Reason::person;
+        w.look(); p.step(w.now, w.pose, w.map, w.tracks, w.permit, w.plan);
+        CHECK(w.plan.n_way > 5); later[on] = w.plan.way[5].v;
+    }
+    std::printf("  too fast by %.2f m/s, with it %.2f; 0.5 s after the word %.2f m/s, with it %.2f\n", faster[0], faster[1], later[0], later[1]);
+    CHECK(faster[0] > 0.5); CHECK(faster[1] < 0.05); CHECK(later[1] < 0.75 && later[0] > 0.8);
+}
 TEST(goes_round_on_the_side_asked) {
     for (auto side : {chair::Side::left, chair::Side::right}) {
         Planner p; World w;

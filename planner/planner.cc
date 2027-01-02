@@ -82,6 +82,7 @@ struct Planner::Inside {
     bool waits_behind(const State&, double length) const;
     bool makes_room(uint64_t now, const State&, Why);
     Why lets_cross(const State&, double wish, Bounds&, chair::Plan&, bool& laned, Drive&, Why);
+    bool for_person = false;                    // what the permit allows less is for a person
     double chosen = -1;                         // m/s: the speed at which it lets somebody cross; < 0: nobody crosses
     // since when it drives with something in the box, and how much room there was then. Until it is clear again, or a manoeuvre begins from there.
     bool in_box = false; double in_gone = 0, in_thing = 0, in_edge = 0; chair::Pose2 in_at;
@@ -163,7 +164,9 @@ Why Planner::Inside::begin(uint64_t now, const chair::PoseAt& pose, const chair:
 
 // The lane's speeds into out.way, and what it means if there are none.
 Why Planner::Inside::driven(const State& s, const Bounds& most, chair::Plan& out, bool& laned, Drive& d) {
-    d = drive(s, lane, most, room, who.data(), n_who, out);
+    Bounds b = most;
+    b.comes = set.comes; b.hard = set.comes && for_person;
+    d = drive(s, lane, b, room, who.data(), n_who, out);
     laned = d.ok && out.n_way;
     if (!d.ok) return lane.dir * s.v < -0.03 ? Why::speed : d.held == Held::person ? Why::person : Why::no_way;
     if (out.n_way) return Why::none;
@@ -355,6 +358,7 @@ bool Planner::Inside::find_line(const State& s, const chair::Pose2& goal, bool g
     return true;
 }
 Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permit, const chair::Tracks& tracks, const Modes* modes, double wish, chair::Plan& out, bool& laned, Bounds& most) {
+    for_person = permit.reason == chair::Reason::person;
     const double mx = s.p.x + kMid * std::cos(s.p.heading), my = s.p.y + kMid * std::sin(s.p.heading);
     chair::Pose2 goal = permit.goal;
     bool has = permit.has_goal && finite(goal);
