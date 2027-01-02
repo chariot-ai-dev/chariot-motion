@@ -59,18 +59,19 @@ bool Follower::step(uint64_t now_ns, const chair::PoseAt& pose, const chair::Pla
     const chair::PlanPoint* p = way ? plan.way.data() : plan.stop.data();
     const uint32_t n = way ? plan.n_way : plan.n_stop;
     // Compared is where the chair will be when this command takes effect with where the plan is then.
-    const double ahead = pose_age + num::brake_delay;
+    const double ahead = pose_age + num::brake_delay + s_.lag;
     const double turn = pose.w * ahead, mid = pose.p.heading + turn / 2;
     const double x = pose.p.x + pose.v * ahead * std::cos(mid), y = pose.p.y + pose.v * ahead * std::sin(mid), h = pose.p.heading + turn;
-    const Ref r = at(p, n, plan_age + num::brake_delay);
+    const Ref r = at(p, n, plan_age + num::brake_delay + s_.lag);
     const double c = std::cos(r.heading), s = std::sin(r.heading), dx = r.x - x, dy = r.y - y;
     const double along = c * dx + s * dy, across = -s * dx + c * dy, off = chair::wrap(r.heading - h);
     const bool back = r.v < 0 || (r.v == 0 && plan.n_way && v_ < 0);
     double gv = r.v * std::cos(off) + s_.k_along * along;
     // Never on past the end: from here it can still stop there, at the comfortable rate.
     const double dir = back ? -1 : 1, left = std::max(0.0, r.left + dir * along - s_.near);
-    const double most = std::min(std::sqrt(2 * num::decel_comfort * left), num::speed_max);
+    const double most = std::min({std::sqrt(2 * num::decel_comfort * left), s_.k_end * left, num::speed_max});
     gv = dir * std::clamp(dir * gv, 0.0, most);
+    if (std::fabs(r.v) < 1e-3 && std::fabs(gv) < 0.02) gv = 0;             // it is there: a true zero, or it never stands
     // On a way to stop it is never faster than that way asks, whatever it is behind.
     if (stop) gv = dir * std::min(dir * gv, std::fabs(r.v));
     double gw = 0;

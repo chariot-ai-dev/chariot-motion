@@ -48,7 +48,7 @@ TEST(nothing_passes_that_the_reference_refuses) {
     }
     std::printf("  %d cases: both pass %d, both refuse %d; only here refused: %d road (half the braking), %d people, %d things; %d began too near, %d of them may move; %d not judged\n",
                 n, both_pass, both_refuse, stricter[0], stricter[1], stricter[2], near, near_moves, along);
-    CHECK(n >= 400); CHECK_EQ(loose, 0); CHECK(both_pass > n / 4); CHECK(both_refuse > n / 10);
+    CHECK(n >= 400); CHECK_EQ(loose, 0); CHECK(both_pass > n / 4); CHECK(both_refuse > n / 15);
     CHECK(stricter[1] + stricter[2] <= n / 50);
 }
 

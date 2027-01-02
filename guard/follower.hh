@@ -13,6 +13,8 @@ struct FollowSettings {
     float k_along = 1.0f;                  // 1/s: how fast a place behind or ahead of the plan is made up
     float k_across = 4.0f;                 // 1/m2: turn per metre beside the way
     float k_heading = 4.0f;                // 1/m: turn per rad off its direction
+    float lag = 0.12f;                     // s: how far the chair's speed runs behind a command that rises or falls, after brake_delay
+    float k_end = 2.5f;                    // 1/s: speed per metre left, the last piece
     float near = 0.01f;                    // m: so near to the end of the way it stands
 };
 
