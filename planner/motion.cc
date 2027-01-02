@@ -26,6 +26,9 @@ double by_room(const Room::Least& r, double most, bool manoeuvre) {
     if (r.edge < num::road_slow || r.thing < num::thing_slow) return std::min(most, num::speed_slow);
     return most;
 }
+// Whether it is the chair that comes nearer: with them where they are then, would it be farther off had it stayed where it stands? Who walks up to it from
+// aside or behind is not its doing; a flank that swings towards somebody who stands beside it is, wherever they are. (The reference asks only for those ahead.)
+bool nears(const chair::Pose2& stays, double far, double x, double y, double r) { double ahead; return far < gap(stays, x, y, r, ahead) - 0.01; }
 // Whether the chair must stand for somebody: the last check lets nobody into the driving box, nor nearer to the outline than person_stop, whichever is more;
 // and a way that it must refuse is no plan, so plan_spare more.
 bool stands_for(const chair::Pose2& p, double x, double y, double r) {
@@ -310,7 +313,7 @@ Drive drive(const State& s, const Lane& lane, const Bounds& most, const Room& ro
                 const double t = k * kDt, px = who[i].x + who[i].vx * t, py = who[i].y + who[i].vy * t;
                 if (std::abs(px - p.x) > 2 || std::abs(py - p.y) > 2) continue;
                 const double far = gap(p, px, py, who[i].r, ahead);
-                if (far >= num::person_slow || lane.dir * ahead < kOwn) continue;
+                if (far >= num::person_slow || !nears(s.p, far, px, py, who[i].r)) continue;
                 if (far > gap({s.p.x, s.p.y, s.p.heading}, who[i].x, who[i].y, who[i].r, now) - 0.01) continue;      // no nearer than now: it may leave them
                 const double may = stands_for(p, px, py, who[i].r) ? 0.0 : by_person(far, most.v);
                 if (fast[k] <= may + 0.02) continue;
@@ -362,7 +365,7 @@ bool holds(const State& s, const chair::Plan& plan, int dir, const Bounds& most,
             if (std::abs(px - x) > 2 || std::abs(py - y) > 2) continue;
             double ahead, now;
             const double far = gap({x, y, p.heading}, px, py, who[i].r, ahead);
-            if (far >= num::person_slow || dir * ahead < kOwn || far > gap(s.p, who[i].x, who[i].y, who[i].r, now) - 0.01) continue;
+            if (far >= num::person_slow || !nears(s.p, far, px, py, who[i].r) || far > gap(s.p, who[i].x, who[i].y, who[i].r, now) - 0.01) continue;
             if (k > 5 && v > (stands_for({x, y, p.heading}, px, py, who[i].r) ? 0.0 : by_person(far, most.v)) + 0.1) return false;
         }
     }
