@@ -66,7 +66,7 @@ public:
         // After a softer one, too, it goes on from the speed it has: a command far below that is there to brake.
         LastCheck::Speed is{v, w};
         if (o.share < 1) { is = check_.coming(now_ns, s.pose); if (std::fabs(is.v) < std::fabs(v)) is = {v, w}; }
-        follow_.sent(is.v, is.w); was_v_ = is.v; was_w_ = is.w;
+        follow_.sent(is.v, is.w, o.share <= 0); was_v_ = is.v; was_w_ = is.w;
         if (o.share > 0) none_since_ = 0;
         else {
             // the same plan refused to the last for longer than the next one takes: its way to stop

@@ -34,6 +34,9 @@ enum class Why : uint8_t { none, permit, old_generation, asked, no_goal, arrived
 struct Settings {
     bool share = true;                          // the way shared with people; false: straight along the line
     bool solve = true;                          // the optimal-control stage, if the solver is built in
+    // Slower in time beside people who come up by themselves, too, as the rules then ask for it: under 0.30 m slow, under 0.20 m creep, whoever closes the gap; and
+    // what the rules allow less because of a person is reached with decel_sure. A proposal: off.
+    bool comes = false;
     uint32_t uses = 1u << uint32_t(chair::Use::sidewalk);      // ground uses it may drive on by itself, bit = chair::Use
     uint64_t (*watch)() = nullptr;              // ns: only to say in Trace and Plan::solve_ms what took how long; null: they stay 0
 };

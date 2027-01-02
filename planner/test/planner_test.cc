@@ -344,6 +344,45 @@ TEST(does_not_slide_along_a_thing) {
     std::printf("  %d of %d there, in %d of them nearer than 0.15 m for a while, never nearer than %.3f m\n", there, n, close, least);
     CHECK(close > 5);
 }
+// Settings::comes, off unless asked for: slower in time beside somebody who comes up from the side by himself, and down to what the rules allow for a person with
+// decel_sure, not as for a wish.
+TEST(slower_in_time_beside_who_comes_by_himself) {
+    double faster[2] = {0, 0}, later[2] = {0, 0};
+    for (int on = 0; on < 2; ++on) {
+        planner::Settings set; set.comes = on;
+        const double who[][5] = {{0.46, 1.24, 1.24, -1.21, -0.95}, {1.16, 1.98, 1.55, -1.20, -1.06}, {0.48, 0.73, 1.01, -0.89, -0.67}, {0.42, 1.82, -1.68, -1.04, 0.90}};      // the chair's speed; where they are, and how they walk
+        for (const auto& o : who) {
+            Planner p(set); World w; w.at(0, 0, 0, o[0]); w.to(7, 0); w.people = {{o[1], o[2], o[3], o[4], 4}};
+            w.look(); p.step(w.now, w.pose, w.map, w.tracks, w.permit, w.plan);
+            CHECK(stop_is_right(w.plan, w.pose.p, w.pose.v, w.pose.w));
+            for (uint32_t i = 0; i < w.plan.n_way; ++i) {
+                const auto& q = w.plan.way[i]; double ahead;
+                const double far = planner::gap({q.x, q.y, q.heading}, o[1] + o[3] * q.t, o[2] + o[4] * q.t, 0.25, ahead), may = far < num::person_creep ? num::speed_creep : far < num::person_slow ? num::speed_slow : 9.0;
+                faster[on] = std::max(faster[on], q.v - std::max(may, o[0] - num::decel_sure * q.t));
+            }
+        }
+        Planner p(set); World w; w.at(0, 0, 0, 1.2); w.to(7, 0); w.permit.v_max = 0.5f; w.permit.reason = chair::Reason::person;
+        w.look(); p.step(w.now, w.pose, w.map, w.tracks, w.permit, w.plan);
+        CHECK(w.plan.n_way > 5); later[on] = w.plan.way[5].v;
+    }
+    std::printf("  too fast by %.2f m/s, with it %.2f; 0.5 s after the word %.2f m/s, with it %.2f\n", faster[0], faster[1], later[0], later[1]);
+    CHECK(faster[0] > 0.5); CHECK(faster[1] < 0.05); CHECK(later[1] < 0.75 && later[0] > 0.8);
+}
+// Stopped beside a thing that leaves 1.2 m to the kerb, it gets out by its second manoeuvre from there, and that goes on for metres at creep speed: it leaves it
+// when the plain way leads on again, and not for a single step.
+TEST(leaves_a_manoeuvre_when_the_way_is_free_again) {
+    double longest = 0;
+    for (const auto& q : {chair::Pose2{9.0077, -0.3151, 0.2288}, {8.9992, -0.2894, 0.1764}, {8.9407, -0.3531, 0.1932}, {8.9755, -0.3317, 0.1690}, {8.9074, -0.3214, 0.1036}}) {
+        Planner p; World w; w.at(q.x, q.y, q.heading); w.to(20, 0);
+        w.ground = [](double x, double y) { return x >= 8 && x < 9 && y >= 0.1 ? wall() : y < -1.2 ? road() : y < -1.1 ? Cell{chair::Cls::kerb} : y >= 1.1 ? wall() : Cell{}; };
+        int i = 0, times = 0; bool was = false;
+        for (; i < 300 && w.pose.p.x < 13; ++i) { w.step(p); const bool is = p.trace().manoeuvres; times += is && !was; was = is; }
+        longest = std::max(longest, 0.1 * i);
+        CHECK(w.pose.p.x >= 13); CHECK(times <= 3);
+    }
+    std::printf("  4 m on after %.1f s at most\n", longest);
+    CHECK(longest < 13);
+}
 TEST(goes_round_on_the_side_asked) {
     for (auto side : {chair::Side::left, chair::Side::right}) {
         Planner p; World w;

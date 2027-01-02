@@ -136,6 +136,65 @@ TEST(a_newer_plan_takes_over_from_a_refused_one) {
     p = j.plan(0, 6); CHECK(f.step(at_s(0.02), c.pose(0.02), p, v, w)); CHECK(f.reason() == Reason::none);
 }
 
+namespace {
+// The chair drives a journey; at V0, while it gets faster, goes steadily or slows down already, the planner says stop, with a way to stop from there: as it
+// went on for brake_delay, then decel_sure, in the bend it is in.
+enum class Was { faster, steady, slower };
+struct Halt { double top = 0, after = 0, way = 0, needs = 0, peak = 0, rise = 0, bend = 0, jump = 0; };
+Halt halt(Was was, double v0, double k, bool back, double lag, double wrong = 0) {
+    const Journey j(was == Was::slower ? 4 : 12, was == Was::steady ? v0 : num::speed_max, k, k, back);
+    Chair c; c.lag = lag; guard::Follower f; Plan p; uint32_t seq = 0; float v = 0, w = 0; Halt r; bool over = false, fast = false;
+    double t = 0, next = 0, at0 = 0, h0 = 0, had = 0, before = 0, rate = 0; const double d = back ? -1 : 1;
+    std::deque<double> speeds;
+    for (; t < 30; t += 0.02) {
+        fast |= d * c.v > v0 + 0.1;
+        const bool now = was == Was::faster ? d * c.v >= v0 : was == Was::steady ? t > 4 : fast && d * c.v <= v0;
+        if (!over && now) {
+            over = true; at0 = t; h0 = c.p.heading; had = d * c.v; before = d * v; r.top = had;
+            p = {}; p.seq = ++seq; p.t_ns = at_s(t); p.epoch = 3; p.result = PlanResult::stop;
+            double x = c.p.x, y = c.p.y, h = h0, sp = had;
+            for (int i = 0; i < 24; ++i) {
+                p.stop[p.n_stop++] = {float(i * 0.1), float(x), float(y), float(h), float(d * sp), float(d * sp * k)};
+                const double n = i ? std::max(0.0, sp - num::decel_sure * 0.1) : sp, by = d * (sp + n) / 2 * 0.1;
+                x += by * std::cos(h + by * k / 2); y += by * std::sin(h + by * k / 2); h += by * k; sp = n;
+            }
+            r.needs = had * num::brake_delay + had * had / (2 * num::decel_sure);
+        }
+        if (!over && t >= next - 1e-9) { p = j.plan(t, ++seq); next += 0.1; }
+        PoseAt q = c.pose(t); if (over && wrong != 0) q.v = float(d * wrong);
+        f.step(at_s(t), q, p, v, w);
+        if (over) { CHECK(d * v >= 0); r.jump = std::max(r.jump, before - d * v); before = d * v; }
+        const double old = c.v; c.go(v, w, 0.02);
+        if (!over) { rate = d * (c.v - old) / 0.02; continue; }
+        const double a = d * (c.v - old) / 0.02; r.peak = std::max(r.peak, -a); r.rise = std::max(r.rise, (rate - a) / 0.02); rate = a;
+        r.top = std::max(r.top, d * c.v); r.way += std::fabs(c.v) * 0.02;
+        if (r.after == 0 && d * c.v < had - 0.1) r.after = t + 0.02 - at0;
+        if (std::fabs(c.v) < 0.003) break;
+    }
+    CHECK(over && std::fabs(c.v) < 0.01);
+    r.top -= had; r.bend = std::fabs(wrap(c.p.heading - h0)) - std::fabs(k) * r.way;
+    return r;
+}
+}  // namespace
+
+// It gets faster until the stop has come through to the wheels, and no longer. The follower that lowered its last command step by step went on for 0.2 s.
+TEST(a_stop_slows_it_down_at_once) {
+    const char* name[] = {"faster", "steady", "slower"};
+    for (double lag : {0.12, 0.15}) for (bool back : {false, true}) for (Was was : {Was::faster, Was::steady, Was::slower}) for (double v0 : {0.5, 1.3}) for (double k : {0.0, 0.4}) {
+        if (back && v0 > 1) continue;
+        const Halt r = halt(was, v0, k, back, lag);
+        std::printf("  %s%s at %.1f m/s, bend %.1f, lag %.2f: +%.3f m/s, 0.1 m/s less after %.2f s, stands after %.3f m (counted with %.3f), %.2f m/s2, rise %.0f m/s3, command down by %.2f, heading %+.3f\n",
+                    back ? "back, " : "", name[int(was)], v0, k, lag, r.top, r.after, r.way, r.needs, r.peak, r.rise, r.jump, r.bend);
+        CHECK(r.top <= num::accel_max * (num::brake_delay + 0.03)); CHECK(r.after <= 0.36); CHECK(r.peak <= 1.3); CHECK(r.way <= r.needs + (lag > guard::FollowSettings{}.lag ? 0.08 : 0.05)); CHECK(std::fabs(r.bend) < 0.05);
+    }
+}
+
+// What is measured is wrong: then at most one step more than it lowers the command anyhow, and it still comes to stand.
+TEST(a_stop_does_not_believe_a_speed_far_from_the_command) {
+    for (double wrong : {-2.0, -0.01, 0.01, 4.0, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) for (Was was : {Was::faster, Was::steady})
+        CHECK(halt(was, 1.3, 0.3, false, 0.12, wrong).jump <= 2 * num::decel_sure * 0.02 + 1e-5);
+}
+
 TEST(a_bad_pose_or_time_stops) {
     const Journey j(10, 0.8);
     const auto stops = [&](auto&& change) {
