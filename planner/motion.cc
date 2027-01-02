@@ -156,13 +156,13 @@ void rest(const State& s, const Lane& lane, chair::Plan& out) {
 // Both laws of steering give a bend; this drives it: no sharper than a car's, no faster changed than the turning allows at that speed.
 namespace {
 struct Car {
-    Lane& lane; double x, y, h, k; bool stands;           // it stands: the next bend can be any
+    Lane& lane; double x, y, h, k; bool stands;           // a leg of a manoeuvre begins: its bend can be any at once. Not on a line: among people the front would swing round at every start
     double v0, later, slow = 0;                                 // the speed now and farther on, and how fast from one to the other
     double v(double gone) const { return std::max(later, std::sqrt(std::max(0.0, v0 * v0 - 2 * slow * gone))); }
-    Car(const State& s, double speed, double then, Lane& l, int dir) : lane(l), x(s.p.x), y(s.p.y), h(s.p.heading), stands(std::abs(s.v) <= 0.1) {
+    Car(const State& s, double speed, double then, Lane& l, int dir, bool leg) : lane(l), x(s.p.x), y(s.p.y), h(s.p.heading), stands(leg && std::abs(s.v) <= 0.1) {
         const double sharp = 1 / num::turn_radius_min, now = std::max(speed, 0.2);
         v0 = now; later = std::min(now, std::max(then, 0.2)); slow = num::decel_comfort;
-        k = clip(stands ? 0.0 : s.w / s.v, -sharp, sharp);
+        k = clip(std::abs(s.v) <= 0.1 ? 0.0 : s.w / s.v, -sharp, sharp);
         lane.dir = dir; lane.n = 0; lane.ends = false; lane.slows = later < now;
         put();
     }
@@ -183,7 +183,7 @@ struct Car {
 }  // namespace
 
 void steer(const State& s, const double (*way)[2], int n, double speed, double later, double length, bool ends, Lane& lane) {
-    Car car(s, speed, later, lane, 1);
+    Car car(s, speed, later, lane, 1, false);
     constexpr double LOOK = 0.7, GAIN = 2.0;    // m ahead on the way; rad/s per rad askew: as the reference's chair steers
     int seg = 0; double along = 0, best = 1e18;
     const auto reach = [&](double mx, double my) {              // the nearest place of the way, from the last one on
@@ -225,7 +225,7 @@ void steer(const State& s, const double (*way)[2], int n, double speed, double l
 }
 
 void steer(const State& s, const chair::Pose2* leg, int n, int dir, int& from, Lane& lane) {
-    Car car(s, 0.2, 0.2, lane, dir);
+    Car car(s, 0.2, 0.2, lane, dir, true);
     if (n < 2) { lane.ends = true; return; }
     const auto past = [&](const chair::Pose2& q) { return dir * ((car.x - q.x) * std::cos(q.heading) + (car.y - q.y) * std::sin(q.heading)); };
     int i = std::min(std::max(0, from), n - 2);
