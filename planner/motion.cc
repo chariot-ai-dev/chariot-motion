@@ -8,15 +8,17 @@ namespace num = chair::num;
 namespace {
 constexpr double kMid = (num::hull_front - num::hull_rear) / 2;
 constexpr double kDt = 0.1;                     // s between the points of a way
-constexpr double kAtThing = 0.02;               // m kept to a thing where the table says 0: half of what a cell of the map may be off
+constexpr double kAtThing = 0.05;               // m kept to a thing in any case, as the chair stands or leaves: half a cell of the map, so much it may be off
 constexpr double kNotNearer = 0.01;             // m: who stands too near already may come so much nearer on the way out, no more
 double clip(double a, double lo, double hi) { return std::min(hi, std::max(lo, a)); }
 
-struct Need { double edge, thing; };
-// What must be left after s m: the table's least; who begins nearer must not come nearer, and after half a metre must have left.
-Need need(const Room::Least& begin, double s) {
+constexpr double kLooked = 6.0;                  // m ahead in which each place is asked whether it can stop from there
+struct Need { double edge, thing; bool clear, parks; bool met(const Room::Least& r, double by = 0) const { return r.edge >= edge - by && r.thing >= thing - by && ((parks ? r.slim : r.clear) || !clear); } };
+// What must be left after s m: the driving box clear, or the true shape while parking, and the table's least to an edge. Who begins with something
+// in it comes no nearer, and has as long as the outline needs to leave it.
+Need need(const Room::Least& begin, double s, bool parks) {
     const double back = 0.3 * std::max(0.0, s - 0.5) - kNotNearer;
-    return {std::min(num::road_stop, begin.edge + back), std::min(num::thing_stop + kAtThing, begin.thing + back)};
+    return {std::min(num::road_stop, begin.edge + back), std::min(kAtThing, begin.thing + back), (parks ? begin.slim : begin.clear) || s > 0.6, parks};
 }
 double by_room(const Room::Least& r, double most, bool manoeuvre) {
     if (r.edge < num::road_creep || r.thing < num::thing_creep) return std::min(most, num::speed_creep);
@@ -27,6 +29,27 @@ double by_room(const Room::Least& r, double most, bool manoeuvre) {
 double by_person(double far, double most) {
     return far < num::person_stop ? 0.0 : far < num::person_creep ? std::min(most, num::speed_creep) : far < num::person_slow ? std::min(most, num::speed_slow) : most;
 }
+// How fast it may be at a place with this bend: so that it still comes to rest before anything if it goes on in the same bend. The last check before
+// the wheels asks exactly that of every command; a way that counts on turning in later is refused there.
+constexpr double kReact = num::brake_delay + 0.1;               // s: and a command's and a plan's turn
+constexpr double kInch = 0.06;                                  // m/s: so slowly it may always turn on
+double by_stop(const Room& room, const Room::Least& begin, const chair::Pose2& from, double k, int dir, double gone, double most, bool parks) {
+    constexpr double kOne = 0.05;
+    const double far = most * kReact + most * most / (2 * num::decel_sure);
+    chair::Pose2 p = from;
+    Room::Least now = room.hull(p);
+    double left = 0, one = kOne;
+    for (; left < far; left += one) {
+        // as far as nothing can come into the box meanwhile: no point of it moves faster than that
+        one = std::min(std::max(kOne, (std::min(now.edge, now.thing) - 0.21) / (1 + 1.1 * std::abs(k))), std::max(kOne, std::min(0.5, far - left)));
+        const double ds = dir * one, mid = p.heading + 0.5 * k * ds;
+        p.x += ds * std::cos(mid); p.y += ds * std::sin(mid); p.heading += k * ds;
+        now = room.hull(p);
+        if (!need(begin, gone + left + one, parks).met(now)) break;
+    }
+    if (left >= far) return most;
+    return std::max(kInch, num::decel_sure * (std::sqrt(kReact * kReact + 2 * left / num::decel_sure) - kReact));
+}
 constexpr double kOwn = 0.3;                    // from here on it is the chair that drives at them, and not they who come from aside or behind
 }  // namespace
 
@@ -36,7 +59,11 @@ chair::Pose2 Lane::at(double s) const {
     const double f = q - i;
     return {x[i] + f * (x[j] - x[i]), y[i] + f * (y[j] - y[i]), chair::wrap(h[i] + f * chair::wrap(h[j] - h[i]))};
 }
-double Lane::bend(double s) const { return k[std::min(n - 1, std::max(0, int(s / kStep + 0.5)))]; }
+double Lane::bend(double s) const {
+    const double q = clip(s / kStep, 0, n - 1);
+    const int i = std::min(int(q), std::max(0, n - 2)), j = std::min(i + 1, n - 1);
+    return k[i] + (q - i) * (k[j] - k[i]);
+}
 
 double gap(const chair::Pose2& p, double x, double y, double r, double& ahead) {
     const double c = std::cos(p.heading), s = std::sin(p.heading), dx = x - p.x, dy = y - p.y, a = dx * c + dy * s, b = -dx * s + dy * c;
@@ -129,18 +156,25 @@ void rest(const State& s, const Lane& lane, chair::Plan& out) {
 // Both laws of steering give a bend; this drives it: no sharper than a car's, no faster changed than the turning allows at that speed.
 namespace {
 struct Car {
-    Lane& lane; double x, y, h, k, rate;
-    Car(const State& s, double speed, Lane& l, int dir) : lane(l), x(s.p.x), y(s.p.y), h(s.p.heading) {
-        const double sharp = 1 / num::turn_radius_min, v = std::max(speed, 0.2);
-        k = clip(std::abs(s.v) > 0.1 ? s.w / s.v : 0.0, -sharp, sharp);
-        rate = Lane::kStep * clip((num::turn_accel_max - num::accel_max * sharp) / (v * v), 0.3, 6.0);
-        lane.dir = dir; lane.n = 0; lane.ends = false;
+    Lane& lane; double x, y, h, k; bool stands;           // it stands: the next bend can be any
+    double v0, later, slow = 0;                                 // the speed now and farther on, and how fast from one to the other
+    double v(double gone) const { return std::max(later, std::sqrt(std::max(0.0, v0 * v0 - 2 * slow * gone))); }
+    Car(const State& s, double speed, double then, Lane& l, int dir) : lane(l), x(s.p.x), y(s.p.y), h(s.p.heading), stands(std::abs(s.v) <= 0.1) {
+        const double sharp = 1 / num::turn_radius_min, now = std::max(speed, 0.2);
+        v0 = now; later = std::min(now, std::max(then, 0.2)); slow = num::decel_comfort;
+        k = clip(stands ? 0.0 : s.w / s.v, -sharp, sharp);
+        lane.dir = dir; lane.n = 0; lane.ends = false; lane.slows = later < now;
         put();
     }
+    // 1/m2: how fast the bend can change where it is now
+    double change() const { const double u = v((lane.n - 1) * Lane::kStep); return clip((num::turn_accel_max - num::accel_max / num::turn_radius_min) / (u * u), 0.3, 25.0); }
     void put() { const int i = lane.n++; lane.x[i] = x; lane.y[i] = y; lane.h[i] = chair::wrap(h); lane.k[i] = k; }
     void go(double want) {
-        const double sharp = 1 / num::turn_radius_min, ds = lane.dir * Lane::kStep, was = k;
-        k += clip(clip(want, -sharp, sharp) - k, -rate, rate);
+        const double sharp = 1 / num::turn_radius_min, ds = lane.dir * Lane::kStep, was = stands ? clip(want, -sharp, sharp) : k;
+        want = clip(want, -sharp, sharp);
+        const double rate = Lane::kStep * change();
+        k = stands ? want : k + clip(want - k, -rate, rate);
+        if (stands) { lane.k[0] = k; stands = false; }
         const double turn = 0.5 * (was + k) * ds, mid = h + 0.5 * turn;
         x += ds * std::cos(mid); y += ds * std::sin(mid); h += turn;
         put();
@@ -148,10 +182,9 @@ struct Car {
 };
 }  // namespace
 
-void steer(const State& s, const double (*way)[2], int n, double speed, double length, bool ends, Lane& lane) {
-    Car car(s, speed, lane, 1);
+void steer(const State& s, const double (*way)[2], int n, double speed, double later, double length, bool ends, Lane& lane) {
+    Car car(s, speed, later, lane, 1);
     constexpr double LOOK = 0.7, GAIN = 2.0;    // m ahead on the way; rad/s per rad askew: as the reference's chair steers
-    const double v = std::max(speed, 0.6);
     int seg = 0; double along = 0, best = 1e18;
     const auto reach = [&](double mx, double my) {              // the nearest place of the way, from the last one on
         best = 1e18;
@@ -186,12 +219,13 @@ void steer(const State& s, const double (*way)[2], int n, double speed, double l
         double off = chair::wrap(std::atan2(ty - my, tx - mx) - car.h);
         if (std::abs(off) > 2.6 && turned * off < 0) off = -off;                // behind it: it goes on turning the way it began
         turned = off;
-        car.go(GAIN * off / v);
+        off -= 0.5 * car.k * std::abs(car.k) / car.change();    // it turns on by so much until the bend is undone
+        car.go(GAIN * off / std::max(car.v((lane.n - 1) * Lane::kStep), 0.6));
     }
 }
 
 void steer(const State& s, const chair::Pose2* leg, int n, int dir, int& from, Lane& lane) {
-    Car car(s, 0.2, lane, dir);
+    Car car(s, 0.2, 0.2, lane, dir);
     if (n < 2) { lane.ends = true; return; }
     const auto past = [&](const chair::Pose2& q) { return dir * ((car.x - q.x) * std::cos(q.heading) + (car.y - q.y) * std::sin(q.heading)); };
     int i = std::min(std::max(0, from), n - 2);
@@ -220,9 +254,17 @@ Drive drive(const State& s, const Lane& lane, const Bounds& most, const Room& ro
     int end = n - 1;                            // it stands there at the latest
     for (int i = 0; i < n; ++i) {
         const Room::Least r = i ? room.hull({lane.x[i], lane.y[i], lane.h[i]}) : begin;
-        const Need q = need(begin, i * Lane::kStep);
-        if (i && (r.edge < q.edge || r.thing < q.thing)) { end = i - 1; d.held = r.thing < q.thing ? Held::thing : Held::edge; break; }
+        const Need q = need(begin, i * Lane::kStep, most.parks);
+        if (i && !q.met(r)) { end = i - 1; d.held = r.thing < q.thing || (r.edge >= q.edge && r.thing < r.edge) ? Held::thing : Held::edge; break; }
         cap[i] = std::min(by_room(r, num::speed_max, most.manoeuvre), lane.k[i] != 0 ? num::turn_max / std::abs(lane.k[i]) : 1e9);
+        if (i && lane.slows) cap[i] = std::min(cap[i], std::sqrt(num::turn_accel_max * Lane::kStep / std::max(1e-6, std::abs(lane.k[i] - lane.k[i - 1]))));
+    }
+    constexpr int kEach = 3;                    // points of the lane that share one look at the stop
+    for (int i = 0; i < end; i += kEach) {
+        const double fastest = std::min(std::max(most.v, u0), std::sqrt(u0 * u0 + 2 * num::accel_max * i * Lane::kStep) + 0.05);
+        if (i * Lane::kStep > kLooked) break;
+        const double may = by_stop(room, begin, {lane.x[i], lane.y[i], lane.h[i]}, lane.k[i], lane.dir, i * Lane::kStep, fastest, most.parks);
+        if (may < fastest) for (int j = std::max(0, i - 1); j < std::min(end, i + kEach); ++j) cap[j] = std::min(cap[j], may);
     }
     d.free = end * Lane::kStep;
     cap[end] = 0;
@@ -304,8 +346,8 @@ bool holds(const State& s, const chair::Plan& plan, int dir, const Bounds& most,
         if (k > 5 && std::abs(p.w) > v / num::turn_radius_min + 0.05) return false;              // sharper than a car
         if (std::abs(p.w) > num::turn_max + 0.05 && std::abs(p.w) > std::abs(s.w)) return false;
         const Room::Least r = room.hull({x, y, p.heading});
-        const Need q = need(begin, gone);
-        if (r.edge < q.edge - 0.005 || r.thing < q.thing - 0.005) return false;
+        const Need q = need(begin, gone, most.parks);
+        if (!q.met(r, 0.005)) return false;
         if (k > 5 && v > by_room(r, most.v, most.manoeuvre) + 0.1) return false;
         for (int i = 0; i < passers; ++i) {
             const double t = p.t, px = who[i].x + who[i].vx * t, py = who[i].y + who[i].vy * t;

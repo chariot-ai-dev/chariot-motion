@@ -57,3 +57,20 @@ cc_test(
     data = ["test/data/share_scenes.txt"],
     deps = [":planner"],
 )
+
+# tight corners and parking, driven to the end
+cc_test(
+    name = "manoeuvre_test",
+    srcs = ["test/manoeuvre_test.cc", "//test:check.hh"],
+    copts = ["-std=c++17"],
+    deps = [":planner", ":world"],
+)
+
+# time and behaviour in random worlds: bench [worlds] [no-solver] [seed]
+cc_binary(
+    name = "bench",
+    testonly = True,
+    srcs = ["test/bench.cc"],
+    copts = ["-std=c++17", "-O2"],
+    deps = [":planner", ":world"],
+)

@@ -22,6 +22,7 @@ constexpr double kOff = 0.03, kAskew = 0.035;   // m and rad from a goal that is
 constexpr int kCorrections = 3;                 // of a manoeuvre, then it stands as it is
 constexpr double kBack = 0.8, kAside = 1.5;     // m it backs up when asked to; m it goes to make room
 constexpr double kStuck = 0.5;                  // s with no way on before it looks for a manoeuvre
+constexpr double kOnward = 2.0;                  // m the line must lead on before a manoeuvre's last piece is left for it
 constexpr int kTricks = 3;                      // manoeuvres at one place
 constexpr int kLooks = 1500;                    // poses of the search in one step
 
@@ -170,7 +171,7 @@ Why Planner::Inside::legs(const State& s, chair::Plan& out, bool& laned, Bounds&
         if (lane.n > 1) {
             const chair::Pose2& p = turn.poses(l)[from];
             if (std::hypot(p.x - s.p.x, p.y - s.p.y) > 0.4) { turn.forget(); return Why::no_way; }        // it is somewhere else by now
-            most = {num::speed_creep, true};
+            most = {num::speed_creep, true, parks};
             Drive d;
             const Why why = driven(s, most, out, laned, d);
             if (why == Why::none || why == Why::person || d.free > 0.03) return why;
@@ -186,7 +187,7 @@ Why Planner::Inside::legs(const State& s, chair::Plan& out, bool& laned, Bounds&
 
 Why Planner::Inside::park(const State& s, const chair::Permit& permit, chair::Plan& out, bool& laned, Bounds& most) {
     if (!permit.has_goal || !finite(permit.goal)) return Why::no_goal;
-    if (permit.leg > uint32_t(kCorrections)) return Why::no_way;
+    if (permit.leg > uint32_t(kCorrections)) return Why::no_room;
     const chair::Pose2& g = permit.goal;
     if (!parks || park_leg != permit.leg || std::hypot(g.x - park_goal.x, g.y - park_goal.y) > 0.01 || std::abs(chair::wrap(g.heading - park_goal.heading)) > 0.01) {
         parks = true; park_goal = g; park_leg = permit.leg; leg = from = 0; tricks = 0;
@@ -196,11 +197,12 @@ Why Planner::Inside::park(const State& s, const chair::Permit& permit, chair::Pl
     if (turn.state() != Manoeuvre::State::found && std::hypot(dx, dy) < kOff && std::abs(chair::wrap(g.heading - s.p.heading)) < kAskew) return Why::arrived;
     if (turn.state() == Manoeuvre::State::none) {
         if (std::abs(s.v) > 0.02 || std::abs(s.w) > 0.05) return Why::speed;                               // it looks from where it stands
-        if (tricks >= kTricks) return Why::no_way;
+        if (tricks >= kTricks) return Why::no_room;
         ++tricks; leg = from = 0;
         turn.into(room, s.p, g, permit.leg > 0);
     }
     if (turn.state() == Manoeuvre::State::runs) { trace.manoeuvres = true; turn.go_on(room, kLooks); return Why::no_way; }
+    if (turn.state() == Manoeuvre::State::failed) return Why::no_room;                                     // the place, or every way to it, is too narrow
     if (turn.state() != Manoeuvre::State::found) return Why::no_way;
     bool done;
     return legs(s, out, laned, most, done);
@@ -224,7 +226,10 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
         }
     if (!has) return Why::no_goal;
     if (turn.state() == Manoeuvre::State::runs) { trace.manoeuvres = true; if (turn.go_on(room, kLooks) == Manoeuvre::State::runs) return Why::no_way; leg = from = 0; }
-    if (turn.state() == Manoeuvre::State::found) {
+    const bool turns = turn.state() == Manoeuvre::State::found;
+    // ahead in its last piece: the line again as soon as that leads on from here
+    const bool last = turns && leg + 1 == turn.legs() && turn.leg(leg).dir > 0 && s.v > 0.05;
+    if (turns && !last) {
         bool done;
         const Why why = legs(s, out, laned, most, done);
         if (!done) return why;
@@ -233,7 +238,7 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
     const double far = std::hypot(goal.x - mx, goal.y - my);
     // it has arrived when it is there and slow, or is over it; then it stays so, or it would turn round for the last centimetres
     const bool there = permit.command != Command::follow && far < kThere;
-    if (there && (std::abs(s.v) < 0.25 || (goal.x - mx) * std::cos(s.p.heading) + (goal.y - my) * std::sin(s.p.heading) < 0)) { arrived = true; arrived_at = goal; }
+    if (there && (std::abs(s.v) < 0.05 || (goal.x - mx) * std::cos(s.p.heading) + (goal.y - my) * std::sin(s.p.heading) < 0)) { arrived = true; arrived_at = goal; }
     if (arrived && permit.command != Command::follow && far < 2 * kThere && std::hypot(goal.x - arrived_at.x, goal.y - arrived_at.y) < 0.1) return Why::arrived;
     arrived = false;
     const double old = room.age(s.p, 1, 0.25);
@@ -261,7 +266,8 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
             Share::Extra extra;
             extra.moved = line.moved;
             extra.side = permit.side == chair::Side::left ? 1 : permit.side == chair::Side::right ? -1 : 0;
-            if (std::isfinite(permit.room)) extra.spare = std::min(num::thing_slow, double(permit.room) - (num::road_stop - num::thing_stop));
+            extra.spare = num::box_side - num::hull_side;       // the last check lets nothing into the driving box
+            if (std::isfinite(permit.room)) extra.spare = std::max(extra.spare, std::min(num::thing_slow, double(permit.room) - (num::road_stop - num::thing_stop)));
             if (share.plan(p.data(), line.n, mx, my, s.p.heading, std::max(0.0, s.v), wish, room, mover.data(), n_who, dt, shared, extra)) {
                 for (int i = 0; i < shared.n; ++i) { way[n][0] = shared.way[i].x; way[n++][1] = shared.way[i].y; }
                 pace = shared.pace;
@@ -281,10 +287,34 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
                 n = k + 1;
             }
         }
-        steer(s, way.data(), n, std::max(pace, std::max(s.v, 0.3)), length, line.whole, lane);
         most = {pace, false};
+        const double fast = std::max(pace, std::max(s.v, 0.3));
+        steer(s, way.data(), n, fast, fast, length, line.whole, lane);
         why = driven(s, most, out, laned, d);
+        // Too wide for the room at this speed: slower farther on, where the bend is, if it then gets farther in the time of a plan.
+        if (d.held == Held::thing || d.held == Held::edge) {
+            double best = fast, got = d.length, tried = fast;
+            for (double slower : {num::speed_slow, num::speed_creep}) {
+                if (slower >= fast) continue;
+                steer(s, way.data(), n, fast, slower, length, line.whole, lane);
+                why = driven(s, most, out, laned, d);
+                tried = slower;
+                if (d.length > got + 0.1) { got = d.length; best = slower; }
+            }
+            if (tried != best) { steer(s, way.data(), n, fast, best, length, line.whole, lane); why = driven(s, most, out, laned, d); }
+        }
         if (pace == 0 && why == Why::no_way) why = Why::person;
+    }
+    if (last) {
+        if (why != Why::none || (d.held != Held::no && d.free < kOnward)) {
+            bool done;
+            out.n_way = 0; laned = false;
+            why = legs(s, out, laned, most, done);
+            if (!done) return why;
+            why = Why::no_way;
+        }
+        turn.forget(); stuck_ns = 0;
+        return why;
     }
     // no way on because of what stands there: after a moment it looks for a manoeuvre, if it may drive
     if (there && why != Why::none) return Why::arrived;
@@ -343,7 +373,7 @@ void Planner::step(uint64_t now, const chair::PoseAt& pose, const chair::MapView
         out.result = chair::PlanResult::good;
     } else {
         out.n_way = 0;
-        out.result = chair::PlanResult::stop;
+        out.result = why == Why::no_room ? chair::PlanResult::fail : chair::PlanResult::stop;
         if (why == Why::none) why = Why::no_way;
     }
     out.solve_ms = float(spent());

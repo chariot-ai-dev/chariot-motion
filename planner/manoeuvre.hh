@@ -53,8 +53,9 @@ private:
     chair::Pose2 a_, b_, start_;                // it searches from a_ to b_; away: from the goal out to the start, driven the other way round
     bool to_pose_ = false, away_ = false;
     int try_ = 0, n_nodes_ = 0, n_heap_ = 0, looked_ = 0, looked_all_ = 0, n_line_ = 0, n_legs_ = 0, n_poses_ = 0;
-    double step_ = 0.1, turn_ = 0.0625, begin_ = 0, back_ = 4;
+    double step_ = 0.1, turn_ = 0.0625, begin_ = 0, past_ = 0, back_ = 4;
     Need need_{};
+    Room::Least now_{};                         // where the chair stands
     std::array<std::array<double, 4>, kLine> line_{};           // x y heading m
     std::array<Leg, kLegs> legs_{};
     std::array<chair::Pose2, kPoses> poses_{};

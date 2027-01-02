@@ -1,4 +1,5 @@
 # The optimal-control stage of the planner.
+load("@chair_solver//:there.bzl", "THERE")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
 package(default_visibility = ["//visibility:public"])
@@ -13,7 +14,16 @@ cc_library(
 
 cc_library(
     name = "solver",
-    srcs = ["none.cc"],
+    srcs = ["none.cc", "solver.cc"],
     copts = COPTS,
-    deps = [":interface"],
+    local_defines = ["CHAIR_SOLVER"] if THERE else [],
+    deps = [":interface"] + ([":stages", "@chair_solver//:fatrop"] if THERE else []),
+)
+
+# written by generate.py (`generate.py --check` says whether they are current)
+cc_library(
+    name = "stages",
+    srcs = ["stages.c"],
+    hdrs = ["stages.h"],
+    copts = ["-O1", "-w", "-fPIC"],
 )

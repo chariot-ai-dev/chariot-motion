@@ -9,11 +9,12 @@ namespace planner {
 namespace num = chair::num;
 namespace {
 constexpr double kPi = chair::kPi, kMid = (num::hull_front - num::hull_rear) / 2;
-constexpr double kRadius = 1.05 * num::turn_radius_min;         // the rest is to steer with
+constexpr double kRadius = 1.1 * num::turn_radius_min;         // the rest is to steer with
+constexpr double kNear = 0.08, kAway = 0.6;      // m: the box begins no nearer to the outline; so far from its place it has left what was in the box there
 struct Try { double edge, thing, step; };
-// m to an edge and to a thing; the first that has a way is taken. Never under the table's least to an edge. Then the same in finer steps
-constexpr Try kTries[] = {{0.15, 0.10, 0.10}, {0.12, 0.06, 0.10}, {0.10, 0.03, 0.10}, {0.12, 0.06, 0.05}, {0.10, 0.03, 0.05}};
-constexpr int kMostLooked[] = {25000, 25000, 25000, 60000, 60000};
+// m to an edge and to a thing; the first that has a way is taken. Always with the driving box clear, or the last check refuses it
+constexpr Try kTries[] = {{0.17, 0.17, 0.10}, {num::road_stop, kNear, 0.10}, {num::road_stop, kNear, 0.05}};
+constexpr int kMostLooked[] = {25000, 25000, 60000};
 }  // namespace
 
 struct Manoeuvre::Large {
@@ -28,7 +29,10 @@ Manoeuvre::~Manoeuvre() = default;
 
 bool Manoeuvre::free(const Room& room, double x, double y, double h, double& least) const {
     const Room::Least r = room.hull({x, y, h});
-    if (r.edge < need_.edge || r.thing < need_.thing) return false;
+    if (r.edge < need_.edge || r.thing < need_.thing || !(to_pose_ ? r.slim : r.clear)) {
+        // who begins with something in the box may leave it, and comes no nearer
+        if ((to_pose_ ? now_.slim : now_.clear) || std::hypot(x - start_.x, y - start_.y) > kAway || r.edge < std::min(need_.edge, now_.edge - 0.01) || r.thing < std::min(need_.thing, now_.thing - 0.01)) return false;
+    }
     least = std::min(least, std::min(r.edge, r.thing + 0.05));
     return true;
 }
@@ -59,8 +63,9 @@ int* Manoeuvre::slot(double x, double y, double h) {
 void Manoeuvre::start_try(const Room& room) {
     const Try& t = kTries[try_];
     step_ = t.step; turn_ = 0.5 * step_ / kRadius;
-    const Room::Least now = room.hull(a_);
-    need_ = {std::min(t.edge, now.edge - 1e-3), std::min(t.thing, now.thing - 1e-3)};           // nearer already: it must not get nearer
+    const Room::Least at = room.hull(a_);
+    now_ = room.hull(start_);
+    need_ = {std::min(t.edge, std::max(num::road_stop, at.edge - 1e-3)), std::min(t.thing, std::max(kNear, at.thing - 1e-3))};         // the place itself may be as near as that
     large_->key.fill(0);
     large_->node[0] = {float(a_.x), float(a_.y), float(a_.heading), 0, -1, 9};
     *slot(a_.x, a_.y, a_.heading) = 0;
@@ -68,6 +73,7 @@ void Manoeuvre::start_try(const Room& room) {
     n_nodes_ = n_heap_ = 1; looked_ = 0;
     double beside, off;
     begin_ = to_pose_ ? 0 : on(a_.x, a_.y, a_.heading, beside, off);
+    past_ = to_pose_ ? 0 : std::min(kPast, line_[n_line_ - 1][3] - begin_ - 0.1);           // the goal may be nearer
 }
 
 bool Manoeuvre::along(const Room& room, const chair::Pose2& start, const double (*line)[2], int n) {
@@ -92,7 +98,7 @@ bool Manoeuvre::into(const Room& room, const chair::Pose2& start, const chair::P
     if (std::hypot(start.x - goal.x, start.y - goal.y) > 7.0) return false;
     to_pose_ = true; away_ = true; back_ = 1.5; start_ = start; a_ = goal; b_ = start; try_ = 0; looked_all_ = 0;
     const Room::Least r = room.hull(goal);      // it must have room to stand there
-    if (r.edge < num::road_stop || r.thing < kTries[2].thing) { state_ = State::failed; return false; }
+    if (r.edge < num::road_stop || r.thing < kNear || !(to_pose_ ? r.slim : r.clear)) { state_ = State::failed; return false; }
     if (nearly && correct(room)) { state_ = State::found; return true; }
     start_try(room);
     state_ = State::runs;
@@ -153,11 +159,11 @@ bool Manoeuvre::shot(const Room& room, const Node& q, const chair::Pose2& goal, 
 bool Manoeuvre::correct(const Room& room) {
     const bool was = away_;
     away_ = false;
-    for (int k : {1, 2})
+    now_ = room.hull(start_);
+    for (int k : {0, 1})
         for (double d : {0.6, -0.6, 0.45, -0.45, 0.3, -0.3}) {
             const chair::Pose2 out{a_.x + d * std::cos(a_.heading), a_.y + d * std::sin(a_.heading), a_.heading};
-            const Room::Least now = room.hull(start_);
-            need_ = {std::min(kTries[k].edge, now.edge - 1e-3), std::min(kTries[k].thing, now.thing - 1e-3)};
+            need_ = {kTries[k].edge, kTries[k].thing};
             int n = 0;
             n_legs_ = n_poses_ = 0;
             if (!shot(room, {float(start_.x), float(start_.y), float(start_.heading), 0, -1, 9}, out, 0.05, 2, n)) continue;
@@ -218,7 +224,7 @@ Manoeuvre::State Manoeuvre::go_on(const Room& room, int looks) {
             int n = 0;
             if (shot(room, q, b_, step_, 9, n)) { finish(at, n); return state_; }
         }
-        if (!to_pose_ && on(q.x, q.y, q.h, beside, off) - begin_ >= kPast && beside < 0.5 && off < 0.6) { finish(at, 0); return state_; }
+        if (!to_pose_ && on(q.x, q.y, q.h, beside, off) - begin_ >= past_ && beside < 0.5 && off < 0.6) { finish(at, 0); return state_; }
         for (const auto& m : moves) {
             const double ds = m.kind * step_, dh = m.bend * ds, mid = q.h + dh / 2;
             Node p{float(q.x + ds * std::cos(mid)), float(q.y + ds * std::sin(mid)), float(q.h + dh), 0, at, int8_t(m.kind)};
@@ -234,7 +240,7 @@ Manoeuvre::State Manoeuvre::go_on(const Room& room, int looks) {
             node[n_nodes_] = p;
             double f = cost;
             if (to_pose_) f += std::hypot(b_.x - p.x, b_.y - p.y);
-            else { const double s = on(p.x, p.y, p.h, beside, off); f += std::max(0.0, kPast - (s - begin_)) + 0.5 * std::max(0.0, beside - 0.5); }
+            else { const double s = on(p.x, p.y, p.h, beside, off); f += std::max(0.0, past_ - (s - begin_)) + 0.5 * std::max(0.0, beside - 0.5); }
             heap[n_heap_++] = {float(f), n_nodes_++};
             std::push_heap(heap.begin(), heap.begin() + n_heap_, later);
         }

@@ -1,4 +1,5 @@
 // Built without the generated program: there is no such stage.
+#ifndef CHAIR_SOLVER
 #include "planner/solver/solver.hh"
 
 namespace planner {
@@ -10,3 +11,4 @@ Solver::Result Solver::improve(const State&, int, const Bounds&, const Room&, co
 int Solver::iterations() const { return 0; }
 int Solver::status() const { return -1; }
 }  // namespace planner
+#endif

@@ -16,6 +16,7 @@ struct Lane {
     static constexpr double kStep = 0.05;
     int dir = 1, n = 0;                         // 1 ahead, -1 back
     bool ends = false;                          // it stands at the last point (the goal, the end of a leg); false: the line goes on
+    bool slows = false;                         // its bends ask for less speed than it has now
     std::array<double, kMost> x{}, y{}, h{}, k{};                        // k: change of heading per metre driven ahead (w = k v, v with its sign)
     chair::Pose2 at(double s) const;
     double bend(double s) const;
@@ -31,12 +32,13 @@ void rest(const State&, const Room*, const Passer*, int passers, chair::Plan&);
 // The same along a lane that is being driven.
 void rest(const State&, const Lane&, chair::Plan&);
 
-// Steers from the state along `way` (places of the outline's middle), ahead; speed: about how fast. length: m at most.
-void steer(const State&, const double (*way)[2], int n, double speed, double length, bool ends, Lane&);
+// Steers from the state along `way` (places of the outline's middle), ahead; speed: about how fast now,
+// later: as soon as it can have braked to that; the slower, the sharper it can begin a bend. length: m at most.
+void steer(const State&, const double (*way)[2], int n, double speed, double later, double length, bool ends, Lane&);
 // Steers along poses of the axle with their direction, as exactly as it can: a leg of a manoeuvre. from: the pose next to the chair; moved on.
 void steer(const State&, const chair::Pose2* leg, int n, int dir, int& from, Lane&);
 
-struct Bounds { double v = 0; bool manoeuvre = false; };                // m/s, at most; a manoeuvre comes nearer to things
+struct Bounds { double v = 0; bool manoeuvre = false, parks = false; };                // m/s, at most; a manoeuvre is at creep speed all the way; parks: the true shape is kept clear, not the driving box
 enum class Held : uint8_t { no, thing, edge, person };
 struct Drive {
     bool ok = false;                            // false: it cannot even stop before what is in the way

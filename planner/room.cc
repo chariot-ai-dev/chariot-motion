@@ -154,6 +154,24 @@ Room::Least Room::hull(const chair::Pose2& p) const {
     };
     const double f = num::hull_front, r = -num::hull_rear, w = num::hull_side;
     side(f, w, r, w, 14); side(r, w, r, -w, 9); side(r, -w, f, -w, 14); side(f, -w, f, w, 9);
+    const double near = std::min(least.edge, least.thing);
+    if (near < 0.3) {
+        const Least hull = least;
+        least.slim = near >= kShape + kMore;
+        for (double y : {kSwivelY, -kSwivelY}) {
+            const Least q = at(p.x + kSwivelX * c - y * s, p.y + kSwivelX * s + y * c);
+            least.slim = least.slim && std::min(q.edge, q.thing) >= kSwing + kShape + kMore;
+        }
+        const double F = num::box_front, R = -num::box_rear, W = num::box_side;
+        least.clear = near >= std::max({F - f, r - R, W - w}) - kMore;            // what is between the two outlines is nearer than that to the one, or than kMore to the other
+        if (least.clear && near < std::hypot(F - f, W - w) + kMore) {
+            const bool slim = least.slim;
+            least = {9.0, 9.0};
+            side(F, W, R, W, 12); side(R, W, R, -W, 9); side(R, -W, F, -W, 12); side(F, -W, F, W, 9);
+            const bool clear = std::min(least.edge, least.thing) >= kMore;
+            least = hull; least.clear = clear; least.slim = slim;
+        }
+    }
     return least;
 }
 

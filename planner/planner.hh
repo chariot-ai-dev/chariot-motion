@@ -28,7 +28,7 @@ struct Modes {
     std::array<One, 32> m{};
 };
 
-enum class Why : uint8_t { none, permit, old_generation, asked, no_goal, arrived, pose, map, tracks, view_old, no_way, person, speed, late };
+enum class Why : uint8_t { none, permit, old_generation, asked, no_goal, arrived, pose, map, tracks, view_old, no_way, person, speed, late, no_room };
 
 struct Settings {
     bool share = true;                          // the way shared with people; false: straight along the line

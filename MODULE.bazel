@@ -13,3 +13,7 @@ bazel_dep(name = "chariot_contracts", version = "0.0.0")
 
 # The perception grid's frame reader (pure library //spr).
 bazel_dep(name = "chariot_spatial", version = "0.0.0")
+
+# FATROP and BLASFEO for the chair's planner, from the prefix in CHAIR_SOLVER; without it that stage is missing.
+chair_solver = use_extension("//planner/solver:prefix.bzl", "solver")
+use_repo(chair_solver, "chair_solver")
