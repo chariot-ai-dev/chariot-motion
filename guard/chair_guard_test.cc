@@ -1,0 +1,112 @@
+// Faults alone, then the three together.
+#include "guard/chair_guard.hh"
+
+#include "guard/world_for_tests.hh"
+#include "test/check.hh"
+
+using namespace guard;
+using chair::CheckResult; using chair::Reason;
+namespace num = chair::num;
+
+namespace {
+constexpr uint64_t kS = 1'000'000'000ull, kMs = 1'000'000ull;
+Views belt(uint64_t t) {                                                 // four cameras, as on the chair: two ahead, two behind
+    Views v; v.n = 4; const float yaw[4] = {0.6f, -0.6f, 2.4f, -2.4f};
+    for (uint32_t i = 0; i < 4; ++i) v.v[i] = {i, yaw[i], 0.87f, t, true};
+    return v;
+}
+struct F {
+    FaultHandler h; uint64_t now = 10 * kS; chair::PoseAt pose; Views views; uint64_t map, tracks; uint32_t map_epoch = 1, tracks_epoch = 1;
+    F() { fresh(); }
+    void fresh() { pose.t_ns = now; pose.epoch = 1; views = belt(now - 80 * kMs); map = tracks = now - 60 * kMs; }
+    Cap ask(float v = 0.8f, float w = 0) { return h.step(now, pose, map, map_epoch, views, tracks, tracks_epoch, v, w); }
+};
+}  // namespace
+
+TEST(all_there_is_full_speed) { F f; const Cap c = f.ask(); CHECK_NEAR(c.v, num::speed_max, 1e-6); CHECK(c.fault == Fault::none); CHECK(c.reason() == Reason::none); CHECK(!c.hand_over); }
+
+TEST(one_camera_old_or_lost_is_slow) {
+    for (int cam = 0; cam < 4; ++cam) {
+        F f; f.views.v[cam].t_ns = f.now - (cam < 2 ? 250 : 350) * kMs; CHECK_NEAR(f.ask().v, num::speed_slow, 1e-6); CHECK(f.ask().fault == Fault::camera_old);
+        F g; g.views.v[cam].ok = false; CHECK_NEAR(g.ask().v, num::speed_slow, 1e-6); CHECK(g.ask().fault == Fault::camera_lost); CHECK(!g.ask().hand_over); CHECK(g.ask().reason() == Reason::fault);
+    }
+    F r; r.views.v[2].t_ns = r.now - 250 * kMs; CHECK(r.ask(0.8f).fault == Fault::none); CHECK(r.ask(-0.3f).fault == Fault::camera_old);     // behind is ahead when it goes back
+    F b; b.views.v[3].t_ns = 0; CHECK(b.ask().fault == Fault::camera_lost);                                                     // never came
+    F n; n.views.v[3].yaw = std::nanf(""); CHECK_NEAR(n.ask().v, num::speed_slow, 1e-6);
+}
+
+TEST(the_speed_comes_back_after_a_calm_time) {
+    F f; f.views.v[2].ok = false; f.ask(); f.now += 100 * kMs; f.fresh(); CHECK_NEAR(f.ask().v, num::speed_slow, 1e-6);
+    f.now += 600 * kMs; f.fresh(); CHECK_NEAR(f.ask().v, num::speed_max, 1e-6);
+}
+
+TEST(the_way_not_seen_stops_and_hands_over_until_somebody_starts_it) {
+    F f; f.views.v[0].t_ns = f.now - 601 * kMs; const Cap c = f.ask();
+    CHECK_EQ(c.v, 0.0f); CHECK(c.fault == Fault::way_unseen); CHECK(c.hand_over);
+    f.now += 3 * kS; f.fresh(); CHECK_EQ(f.ask().v, 0.0f); CHECK(f.ask().hand_over);
+    f.h.start(); CHECK_NEAR(f.ask().v, num::speed_max, 1e-6);
+    F b; b.views.v[2].t_ns = b.now - 700 * kMs; CHECK(b.ask(0.8f).v > 0); CHECK_EQ(b.ask(-0.3f).v, 0.0f);                     // behind, and it goes back
+    F s; s.views.v[0].t_ns = s.now - 700 * kMs; CHECK(s.ask(0, 0).v > 0); CHECK(!s.ask(0, 0).hand_over); CHECK_EQ(s.ask(0, 0.5f).v, 0.0f);
+}
+
+TEST(no_camera_at_all_stops) {
+    F f; for (auto& v : f.views.v) v.ok = false; CHECK(f.ask().fault == Fault::all_cameras); CHECK(f.ask().hand_over); CHECK_EQ(f.ask().v, 0.0f);
+    F n; n.views.n = 0; CHECK(n.ask(0, 0).fault == Fault::all_cameras); F m; m.views.n = 99; CHECK_EQ(m.ask().v, 0.0f);
+}
+
+TEST(pose_map_and_tracks_stop_at_once_and_hand_over_when_it_lasts) {
+    const auto run = [](auto&& spoil, Fault want) {
+        F f; spoil(f); Cap c = f.ask(); CHECK_EQ(c.v, 0.0f); CHECK(c.fault == want); CHECK(!c.hand_over);
+        F g = f; g.now += 200 * kMs; g.fresh(); g.map_epoch = g.tracks_epoch = 1; CHECK(g.ask().v > 0);                               // one late message
+        f.now += 650 * kMs; spoil(f); c = f.ask(); CHECK(c.hand_over); CHECK_EQ(c.v, 0.0f);
+    };
+    run([](F& f) { f.fresh(); f.pose.t_ns = f.now - 201 * kMs; }, Fault::pose);
+    run([](F& f) { f.fresh(); f.pose.t_ns = f.now + kS; }, Fault::pose);
+    run([](F& f) { f.fresh(); f.map = 0; }, Fault::map);
+    run([](F& f) { f.fresh(); f.map_epoch = 2; }, Fault::map);
+    run([](F& f) { f.fresh(); f.tracks = f.now - 700 * kMs; }, Fault::tracks);
+    run([](F& f) { f.fresh(); f.tracks_epoch = 9; }, Fault::tracks);
+}
+
+namespace {
+struct G {                                                               // a straight way of 0.8 m/s over drawn ground
+    drawn::Scene s; drawn::Map m; Seen in; ChairGuard g; uint64_t now = 10 * kS;
+    void look(double t_plan = 0) {
+        in.pose = chair::PoseAt{}; in.pose.t_ns = now; in.pose.epoch = 1; in.pose.p = s.chair; in.pose.v = float(s.v); in.pose.w = float(s.w);
+        m.draw(s, s.chair, now - 60 * kMs, 1); in.map = m.view; in.views = belt(now - 80 * kMs);
+        in.tracks = chair::Tracks{}; in.tracks.t_ns = now; in.tracks.epoch = 1; for (auto& p : s.people) in.tracks.t[in.tracks.n++] = p;
+        chair::Plan& p = in.plan; p = chair::Plan{}; p.seq = 1; p.t_ns = now - uint64_t(t_plan * 1e9); p.epoch = 1; p.result = chair::PlanResult::good;
+        for (int i = 0; i < 30; ++i) p.way[p.n_way++] = {0.1f * float(i), float(s.chair.x + 0.08 * i), float(s.chair.y), 0, 0.8f, 0};
+        for (int i = 0; i < 10; ++i) p.stop[p.n_stop++] = {0.2f * float(i), float(s.chair.x), float(s.chair.y), 0, 0, 0};
+    }
+};
+}  // namespace
+
+TEST(together_it_drives_slows_and_stops) {
+    G g; float v = 0;
+    for (int i = 0; i < 100; ++i, g.now += 20 * kMs) { g.look(); const Out o = g.g.step(g.now, g.in, false); CHECK(o.check.result == CheckResult::passed); CHECK(o.on_way); v = o.v; g.s.v += std::clamp(double(o.v) - g.s.v, -0.02, 0.02); g.s.chair.x += g.s.v * 0.02; }
+    CHECK_NEAR(v, 0.8, 0.1);
+    // a wall across the way: it gets slower, and stands before it
+    g.s.things.push_back(drawn::quad(g.s.chair.x + 3.0 + 0.5, 0, 0, 0.5, 2, chair::Cls::wall)); bool slower = false; double front = 0;
+    for (int i = 0; i < 400; ++i, g.now += 20 * kMs) { g.look(); const Out o = g.g.step(g.now, g.in, false); slower |= o.share > 0 && o.share < 1; v = o.v; g.s.v += std::clamp(double(o.v) - g.s.v, -0.02, 0.02); g.s.chair.x += g.s.v * 0.02; front = g.s.chair.x + num::hull_front; }
+    const double gap = g.s.things[0].p[1].x - front;
+    std::printf("  stands %.2f m before the wall (the box is 0.10 m wider than the hull, a cell 0.10 m)\n", gap);
+    CHECK(slower); CHECK(std::fabs(g.s.v) < 0.03); CHECK(gap > 0.07 && gap < 0.35);
+}
+
+TEST(together_faults_cap_and_stop) {
+    G g; g.s.v = 0.8; g.g = ChairGuard{}; Out o;
+    for (int i = 0; i < 60; ++i, g.now += 20 * kMs) { g.look(); o = g.g.step(g.now, g.in, false); }
+    CHECK(o.v > 0.7f);
+    g.look(); g.in.views.v[2].ok = false; o = g.g.step(g.now, g.in, false); CHECK_NEAR(o.v, num::speed_slow, 1e-5); CHECK(o.cap.fault == Fault::camera_lost);
+    g.now += 20 * kMs; g.look(); g.in.map.t_ns = 0; o = g.g.step(g.now, g.in, false); CHECK_EQ(o.v, 0.0f); CHECK(o.check.result == CheckResult::stopped); CHECK(o.check.reason == Reason::fault);
+    G never; o = never.g.step(never.now, never.in, false); CHECK_EQ(o.v, 0.0f); CHECK_EQ(o.w, 0.0f); CHECK(o.check.result == CheckResult::stopped);
+}
+
+TEST(by_hand_nothing_is_sent_and_it_warns) {
+    G g; g.s.v = 0.8; g.s.things.push_back(drawn::quad(2.0, 0, 0, 0.5, 2, chair::Cls::floor, chair::Use::road)); g.look();
+    const Out o = g.g.step(g.now, g.in, true);
+    CHECK(o.check.result == CheckResult::warned); CHECK(o.check.reason == Reason::road); CHECK_EQ(o.v, 0.0f);
+}
+
+CHECK_MAIN()

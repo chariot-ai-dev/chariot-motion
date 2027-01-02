@@ -16,7 +16,8 @@ struct CheckSettings {                     // only this program needs them; all 
     float weak = 0.5f;                     // with this share of decel_sure the hull itself still stays off road, kerb and drop
     float sure_place = 2.0f;               // sigmas of a person's place the hull stays clear of ...
     float sure_speed = 1.0f;               // ... and of the speed, times the time. They may stop, too: that is not in here
-    float keep = 0.8f;                     // what is nearer than the box already may come this share of its distance near, no more
+    float keep = 0.8f;                     // a thing nearer than the box already may come down to this share of the distance it had,
+                                           // once: a tail that swings when the chair turns away. A person may not
 };
 
 class LastCheck {
@@ -38,6 +39,11 @@ public:
 private:
     struct Sent { uint64_t t_ns = 0; float v = 0, w = 0; };
     CheckSettings s_;
+    // Per kind of ground or thing and side: the room there is now (look() found it), and the most there was since it is less
+    // than the box wants. Not by person: they move.
+    struct Room { std::array<float, 12> m{}; };
+    mutable Room now_;
+    Room most_;
     std::array<Sent, 64> sent_{};          // ring; 64 x 20 ms is far more than pose_age_max + brake_delay
     uint32_t n_sent_ = 0;
 };

@@ -63,6 +63,12 @@ struct Square { double x, y, h, c, s; Group g; Reason why; bool road; };
 void LastCheck::sent(uint64_t now_ns, float v, float w) {
     if (!std::isfinite(v) || !std::isfinite(w)) v = w = 0;
     sent_[n_sent_++ % sent_.size()] = {now_ns, v, w};
+    for (size_t i = 0; i < now_.m.size(); ++i) {
+        const float now = now_.m[i]; float& most = most_.m[i];
+        if (now <= 0) most = 0;                                          // room enough
+        else if (most <= 0 || now > most) most = now;
+        else if (now < s_.keep * most - 0.02f) most = now / s_.keep;     // that was not the chair: the map changed, or the thing. It has had its share
+    }
 }
 
 chair::Check LastCheck::check(uint64_t now_ns, const PoseAt& pose, const MapView& map, const Tracks& tracks, const Nears& nears,
@@ -85,6 +91,7 @@ struct Look {
     const PoseAt& pose;
     Roll full, weak;
     Hit hit;
+    double have[kGroups][4] = {};          // the room beside the hull where it is less than the box wants; 0: enough
     double room[kGroups][4];               // front, rear, left, right: the box, or less where something is nearer already
 
     explicit Look(const CheckSettings& s, const PoseAt& p) : set(s), pose(p) {
@@ -100,14 +107,19 @@ struct Look {
         const double now = apart(a0, kHull, q.x, q.y, q.h, q.c, q.s);
         const bool under = now <= kTouch;
         if (now <= 0 && q.why == Reason::unknown_ground && q.g == kGround) return;
-        const Rect b = under ? kHull : body;
-        const double least = !under ? 0.0 : -now > 2 * q.h ? 1e9 : now - 2e-4;
+        Rect b = under ? kHull : body;
+        double least = !under ? 0.0 : -now > 2 * q.h ? 1e9 : now - 2e-4;
+        // At the edge of its room from the beginning: then any step nearer is one too many, and standing is none.
+        const double start = under ? 0.0 : apart(a0, b, q.x, q.y, q.h, q.c, q.s);
+        const bool edge = !under && start <= kEven;
+        if (edge && start >= -1e-6) least = -1e-5;
+        else if (edge) { b = kHull; least = now - 1e-4; }                // aslant off a corner: no side's room leaves it out
         const int last = std::min(r.n - 1, hit.k);
         for (int k = r.now; k <= last;) {
             const double gap = apart(r.p[k], b, q.x, q.y, q.h, q.c, q.s) - least;
             const double half = k + 1 < r.n ? (r.p[k + 1].way - r.p[k].way) / 2 : 0;
-            bool touch = gap <= (under ? 0.0 : kEven);
-            if (!touch && !under && gap <= half)                         // between this pose and the next?
+            bool touch = gap <= (under || edge ? 0.0 : kEven);
+            if (!touch && !under && !edge && gap <= half)                         // between this pose and the next?
                 for (int i = 1; i < 8 && !touch; ++i)
                     touch = apart(between(r.p[k], r.p[k + 1], i / 8.0), b, q.x, q.y, q.h, q.c, q.s) <= half / 8 + kEven;
             if (touch) {
@@ -130,7 +142,21 @@ struct Look {
         const double free[4] = {bx - e - num::hull_front, -bx - e - num::hull_rear, by - e - num::hull_side, -by - e - num::hull_side};
         static constexpr double hull[4] = {num::hull_front, num::hull_rear, num::hull_side, num::hull_side};
         const int i = int(std::max_element(free, free + 4) - free);
-        room[q.g][i] = std::min(room[q.g][i], hull[i] + std::max(0.0, set.keep * free[i] - kTouch / 2));
+        if (free[i] <= 0) return;                                        // only aslant is it free: against() looks after that
+        const double d = free[i];
+        have[q.g][i] = have[q.g][i] > 0 ? std::min(have[q.g][i], d) : d;
+        room[q.g][i] = hull[i];                                          // settled below, when all are seen
+    }
+    // Where it goes to it comes no nearer. Beside and behind it a share, for the tail swings when it turns away.
+    void settle_room(const float* most, bool ahead, bool back) {
+        static constexpr double full[4] = {num::box_front, num::box_rear, num::box_side, num::box_side}, hull[4] = {num::hull_front, num::hull_rear, num::hull_side, num::hull_side};
+        for (int g = 0; g < kGroups; ++g)
+            for (int i = 0; i < 4; ++i)
+                if (have[g][i] > 0) {
+                    const bool going = (i == 0 && ahead) || (i == 1 && back);
+                    const double least = going ? have[g][i] : std::min(have[g][i], set.keep * std::max(have[g][i], double(most[4 * g + i]))) - kTouch / 2;
+                    room[g][i] = std::min(full[i], hull[i] + std::max(0.0, least));
+                }
     }
 };
 
@@ -360,6 +386,9 @@ chair::Check LastCheck::look(uint64_t now_ns, const PoseAt& pose, const MapView&
 
     each_cell([&](const Square& q) { l.make_room(l.full, q); });
     each_near([&](const Square& q) { l.make_room(l.full, q); });
+    static_assert(kGroups * 4 == std::tuple_size<decltype(Room::m)>::value, "a room for each");
+    for (int i = 0; i < kGroups * 4; ++i) now_.m[size_t(i)] = float(l.have[i / 4][i % 4]);
+    l.settle_room(most_.m.data(), v > 0 || pose.v > 0, v < 0 || pose.v < 0);
     const auto test = [&](const Square& q) { l.against(l.full, l.rect(q.g), q); };
     each_cell(test); each_near(test);
 
@@ -369,13 +398,12 @@ chair::Check LastCheck::look(uint64_t now_ns, const PoseAt& pose, const MapView&
         const double t0 = set_age - pose_age;                            // the roll's clock starts at the pose
         const Roll& r = l.full; const At& stand = r.p[r.now];
         const int last = std::min(r.n - 1, l.hit.k);
-        // Inside the box already: then it is the hull that counts, and it comes no nearer than a share of what is left. A
-        // place that may be under the hull already it does not go deeper into.
+        // Inside the box already: then it is the hull that counts, and it comes no nearer at all.
         const double t_now = std::max(stand.t, -t0);
         const bool close = to_person(stand, kBox, p, t_now, t0, s_) <= 0;
         const double left = close ? to_person(stand, kHull, p, t_now, t0, s_) : 0.0;
         const Rect& body = close ? kHull : kBox;
-        const double least = left > 0 ? s_.keep * left : 0.0;
+        const double least = left > 0 ? left - 1e-4 : 0.0;
         for (int k = r.now; k <= last;) {
             const double t = std::max(r.p[k].t, -t0), gap = to_person(r.p[k], body, p, t, t0, s_) - least;
             const double half = (k + 1 < r.n ? (r.p[k + 1].way - r.p[k].way) / 2 : 0) + kEven;

@@ -119,7 +119,7 @@ TEST(by_hand_it_only_warns_and_says_what_for) {
 }
 
 TEST(too_near_it_may_go_away_and_along_but_not_nearer) {
-    Q q; q.s.things.push_back(quad(0, 1.37, 0, 6, 1.0, Cls::wall)); q.make();                           // its face 0.05 m from the hull's left side
+    Q q; q.s.things.push_back(quad(0, 1.37, 0, 6, 1.0, Cls::wall)); q.make({0, 0.065, 0});              // its face 0.05 m from the hull's left side, its cells 0.045
     CHECK(q.passes(0.5, 0)); CHECK(q.passes(-0.3, 0));
     Q m; m.s = q.s; m.s.v = 0.5; m.s.w = 0.6; m.make({0, 0.065, 0});
     CHECK(!m.passes(0.5, 0.6)); CHECK(m.ask(0.5, 0.6).reason == Reason::thing);
@@ -128,6 +128,12 @@ TEST(too_near_it_may_go_away_and_along_but_not_nearer) {
     Q f; f.s.things.push_back(quad(0.9 + 0.5, 0, 0, 0.5, 1, Cls::wall)); f.make({0.9, 0, 0}); f.at({0, 0, 0}, 0, 0);
     Q r = f; r.at({0, 0, 0}, 0.3, 0); r.make({0.9, 0, 0}); CHECK(!r.passes(0.3, 0));
     Q b = f; b.at({0, 0, 0}, -0.3, 0); b.make({0.9, 0, 0}); CHECK(b.passes(-0.3, 0));
+}
+
+TEST(along_a_wall_whose_cells_reach_under_the_hull_it_needs_a_person) {
+    // what the map cannot tell from a wall at the hull; the next cell of it would come under the hull, too
+    Q q; q.s.things.push_back(quad(0, 1.37, 0, 6, 1.0, Cls::wall)); q.make({0, 0, 0});
+    CHECK(!q.passes(0.5, 0)); CHECK(q.ask(0.5, 0, true).result == CheckResult::warned); CHECK(q.passes(0, 0));
 }
 
 TEST(a_cell_that_reaches_under_the_hull_does_not_hold_it) {
@@ -204,8 +210,8 @@ TEST(near_field) {
 TEST(the_commands_on_their_way_count) {
     // it stands; 1.5 m/s was let through for 100 ms: that it will do, whatever comes now
     Q q; for (int i = 5; i > 0; --i) q.s.before.push_back({-0.02 * i, 1.5, 0});
-    q.s.things.push_back(quad(0.95 + 0.012 + 0.5, 0, 0, 0.5, 1, Cls::wall)); q.make({0.962, 0, 0});
-    Q still; still.s.things = q.s.things; still.make({0.962, 0, 0});
+    q.s.things.push_back(quad(0.95 + 0.012 + 0.5, 0, 0, 0.5, 1, Cls::wall)); q.make({0.957, 0, 0});
+    Q still; still.s.things = q.s.things; still.make({0.957, 0, 0});
     CHECK(still.passes(0.3, 0)); CHECK(!q.passes(0.3, 0));
 }
 
