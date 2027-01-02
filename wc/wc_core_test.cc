@@ -379,6 +379,47 @@ TEST(arbiter_only_a_person_ends_the_brake) {
     CHECK(x.a.mode() == Mode::AUTO); CHECK(x.sent[n] == MavAct::RELEASE);                                // the connector's yield first
 }
 
+TEST(arbiter_a_persons_word_ends_the_yield_after_the_brake) {
+    // the controller closed its brake by itself. Its report and its HOLD come in either order, and the connector has yielded.
+    for (Req word : {Req::DISENGAGE, Req::DISARM}) for (int order : {0, 1, 2}) {
+        A x; x.auto_mode(); x.drive = Drive::YIELDED;
+        const auto hold = [&] { x.rmode = mav::HOLD; x.a.on_event(Ev::YIELD_MODE, x.now); };
+        const auto brake = [&] { x.brake = mav::Brake::SET; x.a.on_event(Ev::RELEASE_NEEDED, x.now); };
+        if (order == 0) { brake(); x.run(40); hold(); }
+        else if (order == 1) { hold(); x.run(40); brake(); }
+        else hold();                                                                   // the brake's report got lost
+        x.run(3000);
+        CHECK(x.drive == Drive::YIELDED); CHECK_EQ(x.count(MavAct::RELEASE), 0);       // nothing by itself, whatever the time
+        CHECK(x.a.request(word, x.now).empty()); x.run(200);
+        CHECK(x.drive == Drive::IDLE); CHECK_EQ(x.count(MavAct::RELEASE), 1);          // now it can be armed again
+        CHECK(x.a.mode() == Mode::MANUAL); CHECK(!x.a.forward()); CHECK_EQ(x.count(MavAct::ESTOP), 0);
+        if (word == Req::DISARM) CHECK(x.sent.back() == MavAct::DISARM);
+    }
+}
+
+TEST(arbiter_a_yield_stays_while_somebody_has_the_chair) {
+    for (Req word : {Req::DISENGAGE, Req::DISARM}) for (uint32_t m : {uint32_t(mav::MANUAL), uint32_t(mav::GUIDED)}) {
+        // the brake came first, so there is no OVERRIDE; then the rider took the chair
+        A x; x.auto_mode(); x.brake = mav::Brake::SET; x.a.on_event(Ev::RELEASE_NEEDED, x.now); x.drive = Drive::YIELDED; x.rmode = m; x.run(600);
+        CHECK(x.a.mode() == Mode::MANUAL); CHECK(x.drive == Drive::YIELDED);
+        CHECK(x.a.request(word, x.now).empty()); x.run(200);
+        CHECK_EQ(x.count(MavAct::RELEASE), 0); CHECK(x.drive == Drive::YIELDED); CHECK_EQ(x.rmode, m);
+    }
+    A y; y.auto_mode(); y.drive = Drive::YIELDED; y.rmode = mav::MANUAL; y.a.on_event(Ev::YIELD_MODE, y.now); y.run(600);
+    CHECK(y.a.request(Req::DISARM, y.now).empty()); y.run(200); CHECK_EQ(y.count(MavAct::RELEASE), 0);
+}
+
+TEST(arbiter_an_estop_is_never_released_by_a_disengage_or_a_disarm) {
+    for (Req word : {Req::DISENGAGE, Req::DISARM}) {
+        A x; x.auto_mode(); x.drive = Drive::YIELDED; x.rmode = mav::HOLD; x.run(100); x.a.request(Req::ESTOP, x.now); x.run(600);
+        CHECK(x.a.request(word, x.now) == "ESTOP: release first"); x.run(200);
+        CHECK_EQ(x.count(MavAct::RELEASE), 0); CHECK(x.drive == Drive::ESTOP);
+        // the connector stands in an e-stop that this arbiter does not know of (it was started anew)
+        A y; y.drive = Drive::ESTOP; y.rmode = mav::HOLD; y.run(600);
+        CHECK(y.a.request(word, y.now).empty()); y.run(200); CHECK_EQ(y.count(MavAct::RELEASE), 0);
+    }
+}
+
 TEST(arbiter_an_engage_against_the_brake_says_so) {
     A x; x.armed = true; x.rmode = mav::HOLD; x.brake = mav::Brake::SET; x.obey = false; x.run(600);
     CHECK(x.a.request(Req::ENGAGE, x.now).empty()); x.run(100); CHECK(x.sent.back() == MavAct::ENGAGE);
