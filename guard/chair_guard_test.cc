@@ -50,27 +50,27 @@ TEST(the_way_not_seen_stops_and_hands_over_until_somebody_starts_it) {
 }
 
 TEST(no_camera_at_all_stops) {
-    F f; for (auto& v : f.views.v) v.ok = false; CHECK(f.ask().fault == Fault::all_cameras); CHECK(f.ask().hand_over); CHECK_EQ(f.ask().v, 0.0f);
+    F f; for (auto& v : f.views.v) v.ok = false; CHECK(f.ask().fault == Fault::all_cameras); CHECK(f.ask().reason() == Reason::fault); CHECK(f.ask().hand_over); CHECK_EQ(f.ask().v, 0.0f);
     F n; n.views.n = 0; CHECK(n.ask(0, 0).fault == Fault::all_cameras); F m; m.views.n = 99; CHECK_EQ(m.ask().v, 0.0f);
 }
 
 TEST(pose_map_and_tracks_stop_at_once_and_hand_over_when_it_lasts) {
-    const auto run = [](auto&& spoil, Fault want) {
-        F f; spoil(f); Cap c = f.ask(); CHECK_EQ(c.v, 0.0f); CHECK(c.fault == want); CHECK(!c.hand_over);
+    const auto run = [](auto&& spoil, Fault want, Reason says) {
+        F f; spoil(f); Cap c = f.ask(); CHECK_EQ(c.v, 0.0f); CHECK(c.fault == want); CHECK(c.reason() == says); CHECK(!c.hand_over);
         F g = f; g.now += 200 * kMs; g.fresh(); g.map_epoch = g.tracks_epoch = 1; CHECK(g.ask().v > 0);                               // one late message
-        f.now += 650 * kMs; spoil(f); c = f.ask(); CHECK(c.hand_over); CHECK_EQ(c.v, 0.0f);
+        f.now += 650 * kMs; spoil(f); c = f.ask(); CHECK(c.hand_over); CHECK(c.reason() == says); CHECK_EQ(c.v, 0.0f);
     };
-    run([](F& f) { f.fresh(); f.pose.t_ns = f.now - 201 * kMs; }, Fault::pose);
-    run([](F& f) { f.fresh(); f.pose.t_ns = f.now + kS; }, Fault::pose);
-    run([](F& f) { f.fresh(); f.tracks = f.now - 700 * kMs; }, Fault::tracks);
-    run([](F& f) { f.fresh(); f.tracks_epoch = 9; }, Fault::tracks);
+    run([](F& f) { f.fresh(); f.pose.t_ns = f.now - 201 * kMs; }, Fault::pose, Reason::no_pose);
+    run([](F& f) { f.fresh(); f.pose.t_ns = f.now + kS; }, Fault::pose, Reason::no_pose);
+    run([](F& f) { f.fresh(); f.tracks = f.now - 700 * kMs; }, Fault::tracks, Reason::no_tracks);
+    run([](F& f) { f.fresh(); f.tracks_epoch = 9; }, Fault::tracks, Reason::no_tracks);
 }
 
 TEST(a_map_gone_stops_at_once_and_waits_for_a_person_after_four_seconds) {
     for (int why = 0; why < 2; ++why) {
         F f; const uint64_t t0 = f.now; Cap c;
         const auto ask = [&] { f.fresh(); if (why == 0) f.map = 0; if (why == 1) f.map_epoch = 2; return f.h.step(f.now, f.pose, f.map, f.map_epoch, f.views, f.tracks, f.tracks_epoch, 0.8f, 0); };
-        for (; f.now < t0 + 3980 * kMs; f.now += 20 * kMs) { c = ask(); CHECK_EQ(c.v, 0.0f); CHECK(c.fault == Fault::map); CHECK(!c.hand_over); }
+        for (; f.now < t0 + 3980 * kMs; f.now += 20 * kMs) { c = ask(); CHECK_EQ(c.v, 0.0f); CHECK(c.fault == Fault::map); CHECK(c.reason() == Reason::no_map); CHECK(!c.hand_over); }
         F back = f; back.fresh(); back.map_epoch = 1; CHECK(back.ask().v > 0);                 // it came back in time: nobody is needed
         f.now = t0 + 4000 * kMs; c = ask(); CHECK(c.hand_over); CHECK_EQ(c.v, 0.0f);
         f.fresh(); f.map_epoch = 1; CHECK_EQ(f.ask().v, 0.0f); CHECK(f.ask().hand_over); f.h.start(); CHECK(f.ask().v > 0);
@@ -108,7 +108,7 @@ TEST(together_faults_cap_and_stop) {
     for (int i = 0; i < 60; ++i, g.now += 20 * kMs) { g.look(); o = g.g.step(g.now, g.in, false); }
     CHECK(o.v > 0.7f);
     g.look(); g.in.views.v[2].ok = false; o = g.g.step(g.now, g.in, false); CHECK_NEAR(o.v, num::speed_slow, 1e-5); CHECK(o.cap.fault == Fault::camera_lost);
-    g.now += 20 * kMs; g.look(); g.in.map.t_ns = 0; o = g.g.step(g.now, g.in, false); CHECK_EQ(o.v, 0.0f); CHECK(o.check.result == CheckResult::stopped); CHECK(o.check.reason == Reason::fault);
+    g.now += 20 * kMs; g.look(); g.in.map.t_ns = 0; o = g.g.step(g.now, g.in, false); CHECK_EQ(o.v, 0.0f); CHECK(o.check.result == CheckResult::stopped); CHECK(o.check.reason == Reason::no_map);
     G never; o = never.g.step(never.now, never.in, false); CHECK_EQ(o.v, 0.0f); CHECK_EQ(o.w, 0.0f); CHECK(o.check.result == CheckResult::stopped);
 }
 

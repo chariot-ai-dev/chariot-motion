@@ -321,22 +321,28 @@ chair::Check LastCheck::look(uint64_t now_ns, const PoseAt& pose, const MapView&
     out.result = CheckResult::stopped; out.reason = Reason::fault;
 
     if (!sane(v) || !sane(w) || std::fabs(v) > num::speed_max + 1e-3 || std::fabs(w) > num::turn_max + 1e-3) return out;
+    out.reason = Reason::no_pose;
     if (!(pose_age <= num::pose_age_max) || !sane(pose.p.x) || !sane(pose.p.y) || !sane(pose.p.heading) || !sane(pose.v) || !sane(pose.w) ||
         !(pose.sigma_xy >= 0) || !(pose.sigma_heading >= 0) || std::fabs(pose.v) > 4 || std::fabs(pose.w) > 6)
         return out;
+    out.reason = Reason::no_map;
     if (!map.valid() || !(map_age <= num::view_age_stop) || map.epoch != pose.epoch || !sane(map.pose.x) || !sane(map.pose.y) ||
         !sane(map.pose.heading) || !sane(map.res) || !sane(map.x0) || !sane(map.y0) || map.nx > 4096 || map.ny > 4096 || map.res < 0.01f || map.res > 0.5f)
         return out;
-    if (!(set_age <= num::view_age_stop) || tracks.epoch != pose.epoch || tracks.n > tracks.t.size() || nears.n > nears.r.size()) return out;
+    if (!(set_age <= num::view_age_stop) || tracks.epoch != pose.epoch || tracks.n > tracks.t.size()) { out.reason = Reason::no_tracks; return out; }
+    if (nears.n > nears.r.size()) { out.reason = Reason::fault; return out; }
     // the map lies where the pose says: when that is less sure than the box is wider than the hull, it says nothing
     const double since = std::max(0.0, map_age - pose_age);
-    if (pose.sigma_xy * since > kMargin || pose.sigma_heading * since * num::box_front > kMargin) return out;
+    if (pose.sigma_xy * since > kMargin || pose.sigma_heading * since * num::box_front > kMargin) { out.reason = Reason::no_pose; return out; }
+    out.reason = Reason::no_tracks;
     for (uint32_t i = 0; i < tracks.n; ++i) {
         const auto& t = tracks.t[i];
         if (!sane(t.x) || !sane(t.y) || !sane(t.vx) || !sane(t.vy) || !sane(t.p_xy) || !(t.p_xx >= 0) || !(t.p_yy >= 0) || !(t.sigma_v >= 0) ||
             !(t.radius >= 0) || !sane(t.p_xx) || !sane(t.p_yy) || !sane(t.sigma_v) || !sane(t.radius))
             return out;
     }
+
+    out.reason = Reason::fault;
 
     // creeping, now and with everything that is on its way
     bool tight = parks && s_.tight_parking && std::fabs(v) <= num::speed_creep + 1e-3 && std::fabs(pose.v) <= num::speed_creep + 0.05;

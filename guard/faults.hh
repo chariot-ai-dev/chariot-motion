@@ -21,7 +21,15 @@ struct Cap {
     float v = 0;                           // m/s, 0: stop. Never above speed_max
     Fault fault = Fault::none;             // the worst one now, or the one that latched
     bool hand_over = false;                // latched: the chair stands until start() (a person set it going again)
-    chair::Reason reason() const { return fault == Fault::none ? chair::Reason::none : chair::Reason::fault; }
+    chair::Reason reason() const {
+        switch (fault) {
+            case Fault::none: return chair::Reason::none;
+            case Fault::pose: return chair::Reason::no_pose;
+            case Fault::map: return chair::Reason::no_map;
+            case Fault::tracks: return chair::Reason::no_tracks;
+            default: return chair::Reason::fault;                        // a camera, or a way that none of them sees
+        }
+    }
 };
 
 struct FaultSettings {

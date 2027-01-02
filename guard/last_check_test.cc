@@ -80,33 +80,33 @@ TEST(beyond_the_edge_of_the_map_nothing_is_known) {
 }
 
 TEST(old_missing_or_foreign_input_stops) {
-    const auto stops = [](auto&& change) {
+    const auto stops = [](Reason why, auto&& change) {
         Q q; q.at({0, 0, 0}, 0.5, 0); q.make(); CHECK(q.passes(0.5, 0)); change(q);
         const Check c = q.ask(0.5, 0);
-        CHECK(c.result == CheckResult::stopped); CHECK(c.reason == Reason::fault);
+        CHECK(c.result == CheckResult::stopped); CHECK(c.reason == why);
         const Check h = q.ask(0.5, 0, true);
-        CHECK(h.result == CheckResult::warned); CHECK(h.reason == Reason::fault);
+        CHECK(h.result == CheckResult::warned); CHECK(h.reason == why);
     };
-    stops([](Q& q) { q.pose.t_ns = 0; });
-    stops([](Q& q) { q.pose.t_ns -= ms(1000 * num::pose_age_max + 1); });
-    stops([](Q& q) { q.pose.t_ns += ms(30); });                          // from the future
-    stops([](Q& q) { q.pose.epoch = 8; });
-    stops([](Q& q) { q.pose.p.x = kNaN; });
-    stops([](Q& q) { q.pose.v = float(kNaN); });
-    stops([](Q& q) { q.pose.sigma_xy = -1; });
-    stops([](Q& q) { q.pose.sigma_xy = 5; });
-    stops([](Q& q) { q.m.view = MapView{}; });
-    stops([](Q& q) { q.m.view.t_ns = q.now - ms(1000 * num::view_age_stop + 1); });
-    stops([](Q& q) { q.m.view.t_ns = q.now + ms(30); });
-    stops([](Q& q) { q.m.view.epoch = 6; });
-    stops([](Q& q) { q.m.view.pose.heading = kNaN; });
-    stops([](Q& q) { q.m.view.res = float(kNaN); });
-    stops([](Q& q) { q.tracks.t_ns = 0; });
-    stops([](Q& q) { q.tracks.t_ns -= ms(1000 * num::view_age_stop + 1); });
-    stops([](Q& q) { q.tracks.epoch = 6; });
-    stops([](Q& q) { q.tracks.n = 33; });
-    stops([](Q& q) { q.tracks.n = 1; q.tracks.t[0] = person(5, 5); q.tracks.t[0].vx = float(kNaN); });
-    stops([](Q& q) { q.nears.n = 17; });
+    stops(Reason::no_pose, [](Q& q) { q.pose.t_ns = 0; });
+    stops(Reason::no_pose, [](Q& q) { q.pose.t_ns -= ms(1000 * num::pose_age_max + 1); });
+    stops(Reason::no_pose, [](Q& q) { q.pose.t_ns += ms(30); });                          // from the future
+    stops(Reason::no_map, [](Q& q) { q.pose.epoch = 8; });
+    stops(Reason::no_pose, [](Q& q) { q.pose.p.x = kNaN; });
+    stops(Reason::no_pose, [](Q& q) { q.pose.v = float(kNaN); });
+    stops(Reason::no_pose, [](Q& q) { q.pose.sigma_xy = -1; });
+    stops(Reason::no_pose, [](Q& q) { q.pose.sigma_xy = 5; });
+    stops(Reason::no_map, [](Q& q) { q.m.view = MapView{}; });
+    stops(Reason::no_map, [](Q& q) { q.m.view.t_ns = q.now - ms(1000 * num::view_age_stop + 1); });
+    stops(Reason::no_map, [](Q& q) { q.m.view.t_ns = q.now + ms(30); });
+    stops(Reason::no_map, [](Q& q) { q.m.view.epoch = 6; });
+    stops(Reason::no_map, [](Q& q) { q.m.view.pose.heading = kNaN; });
+    stops(Reason::no_map, [](Q& q) { q.m.view.res = float(kNaN); });
+    stops(Reason::no_tracks, [](Q& q) { q.tracks.t_ns = 0; });
+    stops(Reason::no_tracks, [](Q& q) { q.tracks.t_ns -= ms(1000 * num::view_age_stop + 1); });
+    stops(Reason::no_tracks, [](Q& q) { q.tracks.epoch = 6; });
+    stops(Reason::no_tracks, [](Q& q) { q.tracks.n = 33; });
+    stops(Reason::no_tracks, [](Q& q) { q.tracks.n = 1; q.tracks.t[0] = person(5, 5); q.tracks.t[0].vx = float(kNaN); });
+    stops(Reason::fault, [](Q& q) { q.nears.n = 17; });
     Q q; q.make();
     for (auto [v, w] : {P{kNaN, 0}, P{0, kNaN}, P{2.0, 0}, P{0.5, 3.0}}) CHECK(q.ask(v, w).reason == Reason::fault);
 }
@@ -381,7 +381,7 @@ TEST(drawn_worlds_nothing_passes_that_the_second_judge_sees_touching) {
             if (touches(drive(q.s, v, w, 0.02, 0.5), kHullB, road) || touches(drive(q.s, v, w, 0.02, 0.5, how[1]), kHullB, road)) { ++worse; std::printf("  seed %u: passed, and with half the braking it is on the road\n", g_seed + unsigned(i)); }
             continue;
         }
-        ++refused; no_reason += c.reason == Reason::none || c.reason == Reason::fault;
+        ++refused; no_reason += c.reason == Reason::none || guard::blind(c.reason);
         const auto any = [&](auto&& f) { for (int k = 0; k < 3; ++k) if (f(ways[size_t(k)])) return true; return false; };
         if (any([&](const auto& o) { return touches(o, kBoxB, q.s.things) || meets(o, kBoxB, q.s.people, true); })) { ++by[0]; continue; }
         std::vector<Poly> road; for (const auto& t : q.m.cells(6)) if (t.cls == Cls::kerb || t.use == Use::road) road.push_back(t);

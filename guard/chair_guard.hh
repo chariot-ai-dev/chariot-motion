@@ -60,7 +60,7 @@ public:
         const auto asks = [&](float k) { return check_.look(now_ns, s.pose, s.map, s.tracks, s.nears, k * v, k * w, parks); };
         o.asked_v = v; o.asked_w = w;
         o.check = asks(1);
-        if (o.check.result != chair::CheckResult::passed) o.share = o.check.reason == chair::Reason::fault || check_.somebody_near() ? 0.0f : softer(asks, v, w);
+        if (o.check.result != chair::CheckResult::passed) o.share = blind(o.check.reason) || check_.somebody_near() ? 0.0f : softer(asks, v, w);
         v *= o.share; w *= o.share;
         check_.sent(now_ns, v, w);
         // After a softer one, too, it goes on from the speed it has: a command far below that is there to brake.

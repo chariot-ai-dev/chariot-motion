@@ -17,7 +17,7 @@ jobs:
         run: |
           pip install "artheia @ git+https://github.com/perotheia/artheia.git@55de34cc6011b17380978a924659e6c99a804734"
           git clone -q https://github.com/chariot-ai-dev/chariot-contracts.git "$RUNNER_TEMP/contracts"
-          git -C "$RUNNER_TEMP/contracts" checkout -q eda4b67d1723c1d6c4f5f046062a1f7fa3dd1dd3
+          git -C "$RUNNER_TEMP/contracts" checkout -q 3740850c93c1a9544680a1500bc0354e9b61cd3b
           tools/gen_code.sh "$RUNNER_TEMP/contracts" --check
       - name: no tracked path overrides, sibling paths or host includes
         run: "! grep -rnE 'local_path_override|\\.\\./\\.\\./theia|/usr/include|-l:lib' --include=MODULE.bazel --include=*.bazel --include=.bazelrc ."

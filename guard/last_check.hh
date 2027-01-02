@@ -1,7 +1,7 @@
 // last_check.hh: may this command leave? The last look before the wheels (CH-DES-010). Pure: no clock, no allocation.
 // It knows no plan, no rule and no word, and shares no code with those who do: it takes the map, the people and the
 // near-field sensors, rolls the driving box over the commands still on their way, this one and a full stop after it, and
-// says what that would touch. README.md says what counts as touching, and where it is stricter or looser than it seems.
+// says what that would touch.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -10,6 +10,11 @@
 #include "chair/numbers.hh"
 
 namespace guard {
+
+// It refused for want of something to look at, not for what it saw: no slower command helps then.
+inline bool blind(chair::Reason r) {
+    return r == chair::Reason::fault || r == chair::Reason::no_pose || r == chair::Reason::no_map || r == chair::Reason::no_tracks;
+}
 
 struct CheckSettings {                     // only this program needs them; all others are chair/numbers.hh
     float late = 0.02f;                    // s from here to where brake_delay begins: one step of the caller
