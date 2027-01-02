@@ -25,7 +25,7 @@ constexpr double kStuck = 0.5;                  // s with no way on before it lo
 constexpr double kOnward = 2.0;                  // m the line must lead on before a manoeuvre's last piece is left for it
 constexpr double kLastPiece = 1.0;               // m before the goal: from here on the line stays
 constexpr int kTricks = 3, kSearches = 12;      // searches from one place; and for one parking in all
-constexpr int kLooks = 6000;                    // of the search at the outline, in one step
+constexpr int kLooks = 8000;                   // of the search at the outline, in one step
 
 uint64_t monotonic() {
     timespec t{};
@@ -71,7 +71,7 @@ struct Planner::Inside {
 
     void forget() {
         share.forget(); route.forget(); turn.forget();
-        parks = backs = arrived = false; last_line.n = 0; leg = from = tricks = 0; stuck_ns = shared_ns = 0;
+        parks = backs = arrived = false; last_line.n = 0; n_been = 0; went_back = false; leg = from = tricks = 0; stuck_ns = shared_ns = 0;
     }
 
     Why begin(uint64_t now, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, State&, bool& mapped);
@@ -196,7 +196,8 @@ Why Planner::Inside::park(const State& s, const chair::Permit& permit, chair::Pl
     if (permit.leg > uint32_t(kCorrections)) return Why::no_room;
     const chair::Pose2& g = permit.goal;
     if (!parks || park_leg != permit.leg || std::hypot(g.x - park_goal.x, g.y - park_goal.y) > 0.01 || std::abs(chair::wrap(g.heading - park_goal.heading)) > 0.01) {
-        parks = true; park_goal = g; park_leg = permit.leg; leg = from = 0; tricks = searches = n_been = 0; went_back = false;
+        if (std::hypot(g.x - park_goal.x, g.y - park_goal.y) > 0.01 || park_leg != permit.leg) { n_been = 0; went_back = false; }              // the same place once more: the way it came still holds
+        parks = true; park_goal = g; park_leg = permit.leg; leg = from = 0; tricks = searches = 0;
         turn.forget();
     }
     const double dx = g.x - s.p.x, dy = g.y - s.p.y;

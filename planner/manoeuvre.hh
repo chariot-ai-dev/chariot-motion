@@ -59,7 +59,7 @@ private:
     chair::Pose2 a_, b_, start_;                // it searches from a_ to b_; away: from the goal out to the start, driven the other way round
     bool to_pose_ = false, away_ = false, to_place_ = false;
     int correct_ = kCorrects;                   // the next short correction to look at; kCorrects: none left
-    mutable int left_ = 0;                      // looks left in this portion
+    mutable int left_ = 0, spent_ = 0;          // looks left in this portion, and used in this try
     int try_ = 0, n_nodes_ = 0, n_heap_ = 0, looked_ = 0, looked_all_ = 0, n_line_ = 0, n_legs_ = 0, n_poses_ = 0;
     double step_ = 0.1, turn_ = 0.0625, begin_ = 0, past_ = 0, back_ = 4;
     Need need_{};

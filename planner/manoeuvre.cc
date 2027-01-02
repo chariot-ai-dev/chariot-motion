@@ -14,7 +14,8 @@ constexpr double kNear = 0.08, kAway = 0.6;      // m: the box begins no nearer 
 struct Try { double edge, thing, step; };
 // m to an edge and to a thing; the first that has a way is taken. Always with the driving box clear, or the last check refuses it
 constexpr Try kTries[] = {{0.17, 0.17, 0.10}, {num::road_stop, kNear, 0.10}, {num::road_stop, kNear, 0.05}};
-constexpr int kMostLooked[] = {25000, 25000, 60000};
+constexpr int kMostLooks[] = {150000, 200000, 250000};         // at the outline, for each: what finds a way finds it in a fraction of them
+constexpr int kMostWays = 16;                    // of a shot, the cheapest
 }  // namespace
 
 struct Manoeuvre::Large {
@@ -28,7 +29,7 @@ Manoeuvre::Manoeuvre() : large_(new Large) {}
 Manoeuvre::~Manoeuvre() = default;
 
 bool Manoeuvre::free(const Room& room, double x, double y, double h, double& least) const {
-    --left_;
+    --left_; ++spent_;
     const Room::Least r = room.hull({x, y, h});
     if (r.edge < need_.edge || r.thing < need_.thing || !(to_pose_ ? r.slim : r.clear)) {
         // who begins with something in the box may leave it, and comes no nearer
@@ -71,7 +72,7 @@ void Manoeuvre::start_try(const Room& room) {
     large_->node[0] = {float(a_.x), float(a_.y), float(a_.heading), 0, -1, 9};
     *slot(a_.x, a_.y, a_.heading) = 0;
     large_->heap[0] = {0, 0};
-    n_nodes_ = n_heap_ = 1; looked_ = 0;
+    n_nodes_ = n_heap_ = 1; looked_ = spent_ = 0;
     double beside, off;
     begin_ = to_pose_ || to_place_ ? 0 : on(a_.x, a_.y, a_.heading, beside, off);
     past_ = to_pose_ || to_place_ ? 0 : std::min(kPast, line_[n_line_ - 1][3] - begin_ - 0.1);           // the goal may be nearer
@@ -157,7 +158,7 @@ bool Manoeuvre::shot(const Room& room, const Node& q, const chair::Pose2& goal, 
         if (turns > pieces) w.cost = 1e9;
     }
     std::sort(ways.w.begin(), ways.w.begin() + ways.n, [](const auto& a, const auto& b) { return a.cost < b.cost; });
-    for (int i = 0; i < ways.n && ways.w[i].cost < 1e8; ++i) {
+    for (int i = 0; i < std::min(ways.n, kMostWays) && ways.w[i].cost < 1e8; ++i) {
         const auto& w = ways.w[i];
         double x = 0, y = 0, h = 0, least = 9;
         bool good = true;
@@ -234,8 +235,8 @@ Manoeuvre::State Manoeuvre::go_on(const Room& room, int looks) {
         if (correct_ + 1 == kCorrects) start_try(room);
     }
     while (left_ > 0) {
-        --left_;
-        if (!n_heap_ || looked_ >= kMostLooked[try_] || n_nodes_ + 8 > kNodes || n_heap_ + 8 > kNodes) {
+        --left_; ++spent_;
+        if (!n_heap_ || spent_ >= kMostLooks[try_] || n_nodes_ + 8 > kNodes || n_heap_ + 8 > kNodes) {
             if (++try_ >= int(std::size(kTries))) return state_ = State::failed;
             start_try(room);
             continue;
