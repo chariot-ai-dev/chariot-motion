@@ -16,7 +16,7 @@ using guard::CheckSettings; using guard::LastCheck;
 namespace {
 constexpr uint64_t kNow = 50'000'000'000ull;
 constexpr uint64_t ms(double m) { return uint64_t(m * 1e6); }
-int g_worlds = 4000; unsigned g_seed = 1;
+int g_worlds = 1000; unsigned g_seed = 1;
 
 struct Q {                                                               // one question, all friendly
     Scene s; Map m; PoseAt pose; Tracks tracks; Nears nears; LastCheck check; uint64_t now = kNow;

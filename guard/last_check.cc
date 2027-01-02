@@ -49,7 +49,7 @@ double toward(double v, double goal, double up, double down, double dt, double t
     }
     if (v * goal < 0) {                                                  // the other way: first to a stand
         const double left = std::fabs(v) - down * dt;
-        return left > 0 ? std::copysign(left, v) : 0.0;
+        return left > 0 ? std::copysign(left, v) : near_to(0, goal, up * (dt - std::fabs(v) / down));
     }
     return near_to(v, goal, (std::fabs(goal) < std::fabs(v) ? down : up) * dt);
 }
