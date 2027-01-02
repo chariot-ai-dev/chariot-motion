@@ -2,7 +2,8 @@
 //   ENGAGE     once for a generation: a fresh permission that lets the chair move, of a generation newer than the last one that
 //              ended. A person's start makes a new generation; so nothing starts again by itself what somebody, or a fault, ended.
 //   DISENGAGE  for hand_over, or without a fresh permission for longer than permit_age_max; said again until the arbiter does it.
-// To wait or to stop keeps it: the chair stands, and its controller closes the brake after stand_to_brake. ESTOP is not asked here.
+// To wait or to stop keeps it: the chair stands, and its controller closes the brake after stand_to_brake,
+//   or stand_to_brake_people while the rules say that people are in the way. ESTOP is not asked here.
 // What ran before this program or the rules were started again is taken as ended, whatever it was: a newer generation is needed.
 #pragma once
 #include <algorithm>

@@ -33,7 +33,7 @@ and no valid file it does not drive. With `grid_stop` off, the default, **nothin
 - **The stop before an obstacle** looks along the planned path. It does not sweep the safety box from the chair's measured
   pose, nor count delay and braking distance; the real braking of the chair is not measured.
 - **Going on after a stop.** When an obstacle leaves, the chair goes on by itself, however long it stood. Wanted: only
-  within the vehicle controller's 5 s before the parking brake, and after any other stop only on a person's new start.
+  within the vehicle controller's 5 s before the parking brake (15 s while people are in the way), and after any other stop only on a person's new start.
 - One or two occupied grid cells do not stop the chair (three do); neither do cells that no camera sees or whose class is
   unknown. Moving obstacles are not predicted.
 - **The rules that decide (chariot-intent) are not connected.** Missing is a message with a permission to drive that expires

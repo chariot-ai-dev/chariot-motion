@@ -40,7 +40,7 @@ int own_figures(std::istream& in, const std::set<std::string>& names, const std:
     X(brake_delay) X(turn_accel_max) X(turn_radius_min) X(box_front) X(box_rear) X(box_side) X(hull_front) X(hull_rear) \
     X(hull_side) X(caster_x) X(caster_y) X(caster_swing) X(park_room) X(plan_spare) X(track) X(person_slow) X(person_creep) \
     X(person_stop) X(road_slow) X(road_creep) X(road_stop) X(thing_slow) X(thing_creep) X(thing_stop) X(better_hold) X(step_self) \
-    X(step_rider) X(head_height) X(head_room) X(stand_to_brake) X(hold_to_self) X(command_age_max) X(permit_age_max) \
+    X(step_rider) X(head_height) X(head_room) X(stand_to_brake) X(stand_to_brake_people) X(hold_to_self) X(command_age_max) X(permit_age_max) \
     X(plan_age_max) X(solve_time_max) X(pose_age_max) X(view_age_front) X(view_age_other) X(view_age_stop)
 std::set<std::string> names() {
     std::set<std::string> s{"v_max", "w_max", "v_reverse_max", "decel_max", "v_cruise", "comfort_decel", "stop_decel", "stale_soft", "yaw_accel", "box_f", "box_r", "box_half"};

@@ -216,7 +216,7 @@ private:
 // Arbiter: who drives. The gate forwards the controller's command to the connector only in AUTO.
 // It turns operator requests into the connector's requests (MavCtlIf) in order, and the connector's
 // events into mode changes (LINK_STALE -> e-stop, YIELD_* -> override, the parking brake -> manual).
-// The parking brake: the controller closes it when the chair has stood for a while, and only a person releases it. That
+// The parking brake: the controller closes it when the chair has stood for a while (stand_to_brake, stand_to_brake_people), and only a person releases it. That
 // ends AUTO like any explained stop. It is no e-stop, nothing here tries to open it, and nobody is engaged by its release.
 enum class Mode : uint8_t { MANUAL, ENGAGING, AUTO, OVERRIDE, ESTOP };
 inline const char* to_string(Mode m) {
@@ -233,7 +233,8 @@ struct ArbiterParams {
     uint64_t arm_timeout_ms = 30000;     // ArduPilot's pre-arm checks may need time
     uint64_t arm_retry_ms = 2000;
     uint64_t drive_lost_ms = 400;        // AUTO but the connector is not driving
-    uint64_t stand_ms = uint64_t(1000 * chair::num::stand_to_brake) - 500;  // stood so long: a stop then is the brake's
+    uint64_t stand_ms = uint64_t(1000 * chair::num::stand_to_brake) - 500;  // stood so long: a stop then is the brake's. The earliest it can close, also
+                                                                            // while it waits for people: when that word is lost it closes at once
     uint64_t brake_near_ms = 3000;       // its text and the change of mode come within this, in any order
 };
 

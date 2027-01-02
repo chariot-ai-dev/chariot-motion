@@ -361,6 +361,16 @@ TEST(arbiter_knows_the_brake_when_its_event_got_lost) {
         x.drive = Drive::IDLE; x.rmode = mav::HOLD; x.run(1500); CHECK(x.a.mode() == Mode::ESTOP); }
 }
 
+TEST(arbiter_waits_for_people_as_long_as_the_controller) {
+    // told to stand, it stays in AUTO for as long as the brake is open; whenever that closes after 5 s, it is the brake
+    for (double s : {6.0, 12.0, chair::num::stand_to_brake_people}) {
+        A x; x.auto_mode(); const uint64_t n = uint64_t(1000 * s) / 100;
+        for (uint64_t i = 0; i < n; ++i) { x.a.on_command(0, 0, x.now); x.run(100); CHECK(x.a.mode() == Mode::AUTO); CHECK(x.a.forward()); }
+        x.drive = Drive::IDLE; x.rmode = mav::HOLD; x.run(1500);
+        CHECK(x.a.mode() == Mode::MANUAL); CHECK(x.a.reason().find("parking brake") == 0); CHECK_EQ(x.count(MavAct::ESTOP), 0);
+    }
+}
+
 TEST(arbiter_the_brakes_hold_is_not_the_operators_hand) {
     {   A x; x.auto_mode(); x.rmode = mav::HOLD; x.drive = Drive::YIELDED; x.a.on_event(Ev::YIELD_MODE, x.now); x.run(200);      // the mode came first
         CHECK(x.a.mode() == Mode::OVERRIDE); x.brake = mav::Brake::SET; x.a.on_event(Ev::RELEASE_NEEDED, x.now); x.run(200);
