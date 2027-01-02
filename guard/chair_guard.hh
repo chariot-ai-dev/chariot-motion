@@ -11,7 +11,7 @@
 //  - by_hand while nobody told it to drive: it only warns, returns 0, 0, and forgets the last ride and its fault.
 //
 // A refused command is not a refused ride. Along the same curve the fastest passes that the last check lets through, down to
-// braking with decel_sure; that, too, refused: a full stop, and the follower goes on from the speed the chair then really has.
+// braking with decel_sure; that, too, refused, or a person nearer than person_stop: a full stop, and the follower goes on from the speed the chair then really has.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -53,20 +53,22 @@ public:
         float v = 0, w = 0;
         o.on_way = follow_.step(now_ns, s.pose, s.plan, v, w);
         // the way must be seen for the command it wants; the chair stands for a fault until somebody starts it again
+        const bool parks = s.permit.command == chair::Command::park && s.permit.fresh(now_ns);
         o.cap = faults_.step(now_ns, s.pose, s.map.t_ns, s.map.epoch, s.views, s.tracks.t_ns, s.tracks.epoch, v, w);
         if (std::fabs(v) > o.cap.v) { const float k = o.cap.v / std::fabs(v); v *= k; w *= k; }
         if (o.cap.v <= 0) v = w = 0;
-        const bool parks = s.permit.command == chair::Command::park && s.permit.fresh(now_ns);
         const auto asks = [&](float k) { return check_.look(now_ns, s.pose, s.map, s.tracks, s.nears, k * v, k * w, parks); };
         o.asked_v = v; o.asked_w = w;
         o.check = asks(1);
-        if (o.check.result != chair::CheckResult::passed) o.share = o.check.reason == chair::Reason::fault ? 0.0f : softer(asks, v, w);
+        if (o.check.result != chair::CheckResult::passed) o.share = o.check.reason == chair::Reason::fault || check_.somebody_near() ? 0.0f : softer(asks, v, w);
         v *= o.share; w *= o.share;
         check_.sent(now_ns, v, w);
-        if (o.share > 0) { follow_.sent(v, w); was_v_ = v; was_w_ = w; none_since_ = 0; }
+        // After a softer one, too, it goes on from the speed it has: a command far below that is there to brake.
+        LastCheck::Speed is{v, w};
+        if (o.share < 1) { is = check_.coming(now_ns, s.pose); if (std::fabs(is.v) < std::fabs(v)) is = {v, w}; }
+        follow_.sent(is.v, is.w); was_v_ = is.v; was_w_ = is.w;
+        if (o.share > 0) none_since_ = 0;
         else {
-            const LastCheck::Speed is = check_.coming(now_ns, s.pose);
-            follow_.sent(is.v, is.w); was_v_ = is.v; was_w_ = is.w;
             // the same plan refused to the last for longer than the next one takes: its way to stop
             if (!none_since_ || s.plan.seq != none_plan_) { none_since_ = now_ns; none_plan_ = s.plan.seq; }
             else if (now_ns - none_since_ > kNextPlan) follow_.refuse(s.plan.seq);
@@ -78,7 +80,8 @@ public:
 private:
     static constexpr uint64_t kNextPlan = uint64_t(chair::num::solve_time_max * 1e9);
 
-    // The greatest share of v, w that passes, 0: none. Softest first: a stop as it is planned, then the hardest one assumed.
+    // The greatest share of v, w that passes, 0: none. Softest first: a stop as it is planned, then the hardest one assumed, then
+    // anything down to standing: a wheel follows a falling command late, so a lower one brakes harder.
     template <class Asks> float softer(Asks&& asks, float v, float w) const {
         const bool spot = std::fabs(v) < 0.02f;                          // it turns where it stands
         const float all = spot ? std::fabs(w) : std::fabs(v), was = spot ? std::fabs(was_w_) : std::fabs(was_v_), dt = check_.settings().hold;
@@ -90,8 +93,7 @@ private:
             if (asks(k).result == chair::CheckResult::passed) { yes = k; break; }
             no = k;
         }
-        if (yes == 0 && no * all > 0.05f) return 0;                     // slower still is the same stop
-        for (int i = 0; i < 4 && (no - yes) * all > 0.004f; ++i) {
+        for (int i = 0; i < 5 && (no - yes) * all > 0.004f; ++i) {
             const float k = (yes + no) / 2;
             if (k * all < kLeast) break;
             (asks(k).result == chair::CheckResult::passed ? yes : no) = k;

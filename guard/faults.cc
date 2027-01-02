@@ -58,7 +58,9 @@ Cap FaultHandler::step(uint64_t now, const chair::PoseAt& pose, uint64_t map_ns,
     if (stop != Fault::none) {
         if (!bad_ns_) bad_ns_ = now;
         // What view_age_stop has made old already is over. The rest may be one late message: stop now, hand over when it lasts.
-        const bool over = stop == Fault::all_cameras || stop == Fault::way_unseen || double(now - bad_ns_) * 1e-9 >= num::view_age_stop;
+        // Who makes the map may be started again: that gets longer.
+        const double lasts = stop == Fault::map ? double(s_.map_gone) : num::view_age_stop;
+        const bool over = stop == Fault::all_cameras || stop == Fault::way_unseen || double(now - bad_ns_) * 1e-9 >= lasts;
         if (over && latched_ == Fault::none) latched_ = stop;
     } else bad_ns_ = 0;
     if (latched_ != Fault::none) { c.fault = latched_; c.hand_over = true; return c; }

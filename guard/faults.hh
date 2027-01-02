@@ -26,6 +26,7 @@ struct Cap {
 
 struct FaultSettings {
     float calm = 0.5f;                     // s without a fault before the speed comes back: a view at its limit does not flicker
+    float map_gone = 4.0f;                 // s without a map before a person must take over: it stands from the first moment on
     float cone = 0.35f;                    // rad to each side of the way that must be seen, too
 };
 
