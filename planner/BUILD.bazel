@@ -1,0 +1,59 @@
+# The chair's planner (CH-DES-010): the core. No Theia, no protobuf; C++17. The node around it is src/impl/ChairPlanner_handlers.cc.
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+COPTS = ["-std=c++17", "-O2", "-Wall", "-Wextra", "-fPIC"]
+
+exports_files(["motion.hh", "room.hh"])
+
+cc_library(
+    name = "planner",
+    srcs = [
+        "course.cc",
+        "manoeuvre.cc",
+        "motion.cc",
+        "planner.cc",
+        "room.cc",
+        "route.cc",
+        "share.cc",
+    ],
+    hdrs = [
+        "course.hh",
+        "manoeuvre.hh",
+        "motion.hh",
+        "planner.hh",
+        "reeds_shepp.hh",
+        "room.hh",
+        "route.hh",
+        "share.hh",
+    ],
+    copts = COPTS,
+    deps = [
+        "//planner/solver",
+        "@chariot_contracts//include/chair",
+    ],
+)
+
+cc_library(
+    name = "world",
+    testonly = True,
+    hdrs = ["test/world.hh"],
+    deps = [":planner"],
+)
+
+cc_test(
+    name = "planner_test",
+    srcs = ["test/planner_test.cc", "//test:check.hh"],
+    copts = ["-std=c++17"],
+    deps = [":planner", ":world"],
+)
+
+# the sharing of the way gives the same answers as the reference in Python
+cc_test(
+    name = "share_test",
+    srcs = ["test/share_test.cc", "//test:check.hh"],
+    copts = ["-std=c++17"],
+    data = ["test/data/share_scenes.txt"],
+    deps = [":planner"],
+)
