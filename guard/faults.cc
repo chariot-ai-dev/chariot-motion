@@ -28,8 +28,11 @@ Cap FaultHandler::step(uint64_t now, const chair::PoseAt& pose, uint64_t map_ns,
         const auto& s = views.v[i];
         const bool sane = std::isfinite(s.yaw) && s.half_fov > 0 && s.half_fov <= float(chair::kPi) && s.camera < 32;
         old[i] = sane ? age(s.t_ns) : never;
-        // not ok with a young picture: lost a moment ago, and the map is as old as it says; its age tells when to stop
-        if (s.camera < 32) { cameras |= 1u << s.camera; if (s.ok && old[i] <= num::view_age_stop) alive |= 1u << s.camera; }
+        // The mapper says "not ok" for two things: the camera is reported lost, or its picture is older than the mapper's own limit. Only the first
+        // is a lost camera. They are told apart by the age: not ok with a picture younger than the smallest of those limits is lost; not ok with an
+        // older one is old, which slows the chair, and view_age_stop says when that camera no longer counts.
+        const bool lost = !s.ok && old[i] <= num::view_age_front;
+        if (s.camera < 32) { cameras |= 1u << s.camera; if (!lost && old[i] <= num::view_age_stop) alive |= 1u << s.camera; }
         const double heading = v < 0 ? chair::kPi : 0.0;
         const double limit = std::fabs(chair::wrap(double(s.yaw) - heading)) < chair::kPi / 3 ? num::view_age_front : num::view_age_other;
         if (!s.ok || !(old[i] <= limit)) slow = Fault::camera_old;

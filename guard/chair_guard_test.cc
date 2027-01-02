@@ -51,6 +51,10 @@ TEST(the_way_not_seen_stops_and_hands_over_until_somebody_starts_it) {
 
 TEST(no_camera_at_all_stops) {
     F f; for (auto& v : f.views.v) v.ok = false; CHECK(f.ask().fault == Fault::all_cameras); CHECK(f.ask().reason() == Reason::fault); CHECK(f.ask().hand_over); CHECK_EQ(f.ask().v, 0.0f);
+    // all of them only old, as the mapper tells it (not ok, and the picture older than its limit): slow, no hand-over; no camera only from view_age_stop
+    F o; for (size_t i = 0; i < o.views.n; ++i) { o.views.v[i].ok = false; o.views.v[i].t_ns = o.now - (i < 2 ? 210 : 310) * kMs; }
+    CHECK(o.ask().fault == Fault::camera_old); CHECK(!o.ask().hand_over); CHECK_NEAR(o.ask().v, num::speed_slow, 1e-6);
+    F d; for (auto& v : d.views.v) { v.ok = false; v.t_ns = d.now - 610 * kMs; } CHECK(d.ask().hand_over); CHECK_EQ(d.ask().v, 0.0f);
     F n; n.views.n = 0; CHECK(n.ask(0, 0).fault == Fault::all_cameras); F m; m.views.n = 99; CHECK_EQ(m.ask().v, 0.0f);
 }
 
