@@ -1,6 +1,6 @@
 // No program of this repository keeps its own value of a number the chair has one table for: chair/numbers.hh.
 // Two judges: what the programs begin with is the table's; and no source gives a figure to one of the table's names, or to a name
-// that means the same here. The files to read are the arguments: numbers.hh first.
+// that means the same here. The files to read are the arguments.
 #include "chair/numbers.hh"
 
 #include <fstream>
@@ -33,11 +33,20 @@ int own_figures(std::istream& in, const std::set<std::string>& names, const std:
     return n;
 }
 
+// The names of the table; one that is gone does not compile. Of a new one the table's file would have to tell, and it is not exported.
+// Without wheelbase: here that is pure pursuit's, a car's, and for the chair a bicycle that is only thought of.
+#define NAMES(X) \
+    X(speed_max) X(speed_start) X(speed_slow) X(speed_creep) X(speed_back) X(turn_max) X(accel_max) X(decel_comfort) X(decel_sure) \
+    X(brake_delay) X(turn_accel_max) X(turn_radius_min) X(box_front) X(box_rear) X(box_side) X(hull_front) X(hull_rear) \
+    X(hull_side) X(caster_x) X(caster_y) X(caster_swing) X(park_room) X(plan_spare) X(track) X(person_slow) X(person_creep) \
+    X(person_stop) X(road_slow) X(road_creep) X(road_stop) X(thing_slow) X(thing_creep) X(thing_stop) X(better_hold) X(step_self) \
+    X(step_rider) X(head_height) X(head_room) X(stand_to_brake) X(hold_to_self) X(command_age_max) X(permit_age_max) \
+    X(plan_age_max) X(solve_time_max) X(pose_age_max) X(view_age_front) X(view_age_other) X(view_age_stop)
 std::set<std::string> names() {
     std::set<std::string> s{"v_max", "w_max", "v_reverse_max", "decel_max", "v_cruise", "comfort_decel", "stop_decel", "stale_soft", "yaw_accel", "box_f", "box_r", "box_half"};
-    std::ifstream in(g_files.at(0)); const std::regex one(R"(constexpr double (\w+))");
-    for (std::string line; std::getline(in, line);) { std::smatch m; if (std::regex_search(line, m, one)) s.insert(m[1]); }
-    s.erase("wheelbase");                                // pure pursuit's: a car's, and for the chair a bicycle that is only thought of
+#define X(name) static_assert(num::name >= 0, ""); s.insert(#name);
+    NAMES(X)
+#undef X
     return s;
 }
 }  // namespace
@@ -50,7 +59,7 @@ TEST(what_the_programs_begin_with_is_the_tables) {
 
 TEST(no_source_gives_a_figure_to_a_name_of_the_table) {
     CHECK(g_files.size() > 10); const auto all = names(); CHECK(all.size() > 50);      // else it has read nothing
-    for (size_t i = 1; i < g_files.size(); ++i) { std::ifstream in(g_files[i]); CHECK(bool(in)); CHECK_EQ(own_figures(in, all, g_files[i]), 0); }
+    for (size_t i = 0; i < g_files.size(); ++i) { std::ifstream in(g_files[i]); CHECK(bool(in)); CHECK_EQ(own_figures(in, all, g_files[i]), 0); }
 }
 
 TEST(the_reader_finds_them) {

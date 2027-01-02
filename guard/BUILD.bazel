@@ -124,9 +124,9 @@ filegroup(
 cc_test(
     name = "numbers_test",
     srcs = ["numbers_test.cc", "//test:check.hh"],
-    args = ["$(rootpath @chariot_contracts//include/chair:numbers.hh)"] + ["$(rootpaths %s)" % s for s in SOURCES],
+    args = ["$(rootpaths %s)" % s for s in SOURCES],
     copts = COPTS,
-    data = SOURCES + ["@chariot_contracts//include/chair:numbers.hh"],
+    data = SOURCES,
     deps = [
         ":last_check",
         "//control",
