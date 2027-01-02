@@ -26,6 +26,14 @@ double by_room(const Room::Least& r, double most, bool manoeuvre) {
     if (r.edge < num::road_slow || r.thing < num::thing_slow) return std::min(most, num::speed_slow);
     return most;
 }
+// Whether the chair must stand for somebody: the last check lets nobody into the driving box, nor nearer to the outline than person_stop, whichever is more;
+// and a way that it must refuse is no plan, so plan_spare more.
+bool stands_for(const chair::Pose2& p, double x, double y, double r) {
+    constexpr double front = std::max(num::box_front, num::hull_front + num::person_stop), rear = std::max(num::box_rear, num::hull_rear + num::person_stop),
+                     side = std::max(num::box_side, num::hull_side + num::person_stop);
+    const double c = std::cos(p.heading), s = std::sin(p.heading), dx = x - p.x, dy = y - p.y, a = dx * c + dy * s, b = -dx * s + dy * c;
+    return std::hypot(a - clip(a, -rear, front), b - clip(b, -side, side)) < r + num::plan_spare;
+}
 double by_person(double far, double most) {
     return far < num::person_stop ? 0.0 : far < num::person_creep ? std::min(most, num::speed_creep) : far < num::person_slow ? std::min(most, num::speed_slow) : most;
 }
@@ -304,7 +312,7 @@ Drive drive(const State& s, const Lane& lane, const Bounds& most, const Room& ro
                 const double far = gap(p, px, py, who[i].r, ahead);
                 if (far >= num::person_slow || lane.dir * ahead < kOwn) continue;
                 if (far > gap({s.p.x, s.p.y, s.p.heading}, who[i].x, who[i].y, who[i].r, now) - 0.01) continue;      // no nearer than now: it may leave them
-                const double may = by_person(far, most.v);
+                const double may = stands_for(p, px, py, who[i].r) ? 0.0 : by_person(far, most.v);
                 if (fast[k] <= may + 0.02) continue;
                 const int i0 = int(gone[k] / Lane::kStep), i1 = std::min(end, i0 + 6);
                 if (may == 0) { end = std::max(0, std::min(end, i0 - (round > 6 ? 3 : 1))); cap[end] = 0; d.held = Held::person; d.who = who[i].id; }
@@ -355,7 +363,7 @@ bool holds(const State& s, const chair::Plan& plan, int dir, const Bounds& most,
             double ahead, now;
             const double far = gap({x, y, p.heading}, px, py, who[i].r, ahead);
             if (far >= num::person_slow || dir * ahead < kOwn || far > gap(s.p, who[i].x, who[i].y, who[i].r, now) - 0.01) continue;
-            if (k > 5 && v > by_person(far, most.v) + 0.1) return false;
+            if (k > 5 && v > (stands_for({x, y, p.heading}, px, py, who[i].r) ? 0.0 : by_person(far, most.v)) + 0.1) return false;
         }
     }
     return true;
