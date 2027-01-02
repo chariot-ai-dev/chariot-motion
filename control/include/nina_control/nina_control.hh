@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <vector>
 
+#include "chair/numbers.hh"
+
 namespace nina_control {
 
 struct TrajPoint {
@@ -101,12 +103,12 @@ double track_curvature(const Trajectory& tr, const Pose& p, double v, const Trac
 // v_spin, |v w| <= lat_accel), the cap approached at decel_max; w = v kappa, rate-limited to yaw_accel.
 // The PROFILE's limits (what may be commanded with a person seated), not the plant's (chair_plant.json).
 struct UnicycleParams {
-    double v_max = 1.5, v_reverse_max = 0.5;   // m/s
-    double w_max = 1.0, w_spin = 0.8;          // rad/s: moving / turning in place (|v| < v_spin)
+    double v_max = chair::num::speed_max, v_reverse_max = chair::num::speed_back;   // m/s
+    double w_max = chair::num::turn_max, w_spin = 0.8;          // rad/s: moving / turning in place (|v| < v_spin)
     double v_spin = 0.1;                       // m/s
-    double yaw_accel = 2.0;                    // rad/s^2
+    double yaw_accel = chair::num::turn_accel_max;                    // rad/s^2
     double lat_accel = 1.0;                    // m/s^2: |v w| <=
-    double accel_max = 0.5, decel_max = 0.7;   // m/s^2, on the speed command
+    double accel_max = chair::num::accel_max, decel_max = chair::num::decel_comfort;   // m/s^2, on the speed command
     double band = 0.3;                         // m/s: |v_cmd - v_measured| <= (anti-windup)
 };
 class UnicycleCommand {
@@ -127,8 +129,8 @@ private:
 // ---- longitudinal: speed loop + feed-forward, limits, jerk limiter, stop ---
 struct LongitudinalParams {
     double kv = 1.0;                  // 1/s, speed error -> acceleration
-    double accel_max = 2.0;           // m/s^2
-    double decel_max = 4.0;           // m/s^2, positive
+    double accel_max = 2.0;           // m/s^2, a car's
+    double decel_max = 4.0;           // m/s^2, positive, a car's
     double jerk_max = 2.0;            // m/s^3, on the output
     double stop_speed = 0.3;          // m/s: with a stop target below this, hold
     double hold_decel = 3.0;          // m/s^2 held while stopped (the inverse model: a hold)

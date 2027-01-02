@@ -10,6 +10,12 @@ struct Case { const char* name; std::function<void()> fn; };
 inline std::vector<Case>& cases() { static std::vector<Case> c; return c; }
 inline int& failures() { static int f = 0; return f; }
 struct Reg { Reg(const char* n, std::function<void()> f) { cases().push_back({n, std::move(f)}); } };
+inline int run() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    for (auto& c : cases()) { const int before = failures(); c.fn(); std::printf("%s %s\n", failures() == before ? "ok  " : "FAIL", c.name); }
+    std::printf("%zu tests, %d failures\n", cases().size(), failures());
+    return failures() ? 1 : 0;
+}
 }  // namespace check
 
 #define TEST(name) static void test_##name(); static check::Reg reg_##name(#name, test_##name); \
@@ -21,7 +27,4 @@ struct Reg { Reg(const char* n, std::function<void()> f) { cases().push_back({n,
     std::to_string(va_).c_str(), std::to_string(vb_).c_str()); } } while (0)
 #define CHECK_NEAR(a, b, eps) do { double va_ = (a), vb_ = (b); if (!(va_ - vb_ < (eps) && vb_ - va_ < (eps))) { \
     ++check::failures(); std::printf("  FAIL %s:%d: %s ~ %s (%g vs %g)\n", __FILE__, __LINE__, #a, #b, va_, vb_); } } while (0)
-#define CHECK_MAIN() int main() { std::setvbuf(stdout, nullptr, _IONBF, 0); for (auto& c : check::cases()) { int before = check::failures(); c.fn(); \
-    std::printf("%s %s\n", check::failures() == before ? "ok  " : "FAIL", c.name); } \
-    std::printf("%zu tests, %d failures\n", check::cases().size(), check::failures()); \
-    return check::failures() ? 1 : 0; }
+#define CHECK_MAIN() int main() { return check::run(); }

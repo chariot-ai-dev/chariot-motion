@@ -72,6 +72,10 @@ THEIA_DECLARE_REMOTE_CODEC(system_wc_WcRequest)
 #define THEIA_CODEC_system_wc_WcReply
 THEIA_DECLARE_REMOTE_CODEC(system_wc_WcReply)
 #endif
+#ifndef THEIA_CODEC_system_wc_WcRequestCast
+#define THEIA_CODEC_system_wc_WcRequestCast
+THEIA_DECLARE_REMOTE_CODEC(system_wc_WcRequestCast)
+#endif
 #ifndef THEIA_CODEC_system_mavlink_MavHealth
 #define THEIA_CODEC_system_mavlink_MavHealth
 THEIA_DECLARE_REMOTE_CODEC(system_mavlink_MavHealth)

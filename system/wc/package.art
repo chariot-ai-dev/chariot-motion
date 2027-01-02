@@ -54,10 +54,19 @@ message WcRequest {
     WcRequestKind kind
     string source [max_size:16]
 }
+// The same without an answer. A message of its own: a node has one handler for a message type, and this one must not take the call's place.
+message WcRequestCast {
+    WcRequestKind kind                  // ENGAGE or DISENGAGE, no other
+    string source [max_size:16]
+}
 message WcReply {
     bool   ok
     string reason [max_size:48]
     WcMode mode
+}
+// Asked without an answer, by a program that must not wait: what came of it is in WcModeFeed.
+interface senderReceiver WcAskFeed {
+    data WcRequestCast ask
 }
 interface clientServer WcCtlIf {
     operation Request(in p: WcRequest) returns WcReply
@@ -108,13 +117,12 @@ node atomic WcTraj {
         grid_stop      : bool   = false   // stop on the SPR grid's obstacles (SprMeteor)
         limits_file    : string = ""      // the generated safety_limits.json; needed with grid_stop
         min_gap        : float  = 0.6     // m, the safety box's front -> the obstacle at the stop
-        stop_decel     : float  = 0.7     // m/s^2
         grid_range     : float  = 8.0
         grid_min_cells : uint32 = 3
         persist_k      : uint32 = 2
         persist_n      : uint32 = 3
         profile  : string = "off"
-        v_cruise : float  = 0.8
+        v_cruise : float  = 0       // m/s; 0: speed_start of chair/numbers.hh
         radius   : float  = 3.0
         length   : float  = 10.0
         accel    : float  = 0.4
@@ -143,8 +151,7 @@ node atomic WcCtrl {
         lookahead_time : float = 0.8
         max_steer      : float = 1.2
         steer_rate     : float = 3.0
-        v_max          : float = 1.5
-        comfort_decel  : float = 0.5
+        // the speed limit and the braking are chair/numbers.hh's: no parameters
     }
 }
 
@@ -155,6 +162,7 @@ node atomic WcArbiter {
     ports {
         server   ctl       provides WcCtlIf
         receiver prop_in   requires WcProposalFeed
+        receiver ask_in    requires WcAskFeed
         receiver health_in requires MavHealthFeed
         receiver state_in  requires MavStateFeed
         receiver event_in  requires MavEventFeed

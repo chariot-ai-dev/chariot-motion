@@ -10,7 +10,7 @@ cc_library(
     linkopts = ["-lm"],
     hdrs = ["mav_names.hh", "wc_core.hh"],
     copts = COPTS,
-    deps = ["//control"],
+    deps = ["//control", "@chariot_contracts//include/chair"],
 )
 
 cc_test(
@@ -52,4 +52,10 @@ cc_test(
     data = [":safety_limits"],
     env = {"SAFETY_LIMITS": "$(rootpath :safety_limits)"},
     deps = [":wc_core", ":wc_grid"],
+)
+
+# For //guard:numbers_test, which reads them.
+filegroup(
+    name = "sources",
+    srcs = glob(["*.hh", "*.cc"], exclude = ["*_test.cc"]),
 )

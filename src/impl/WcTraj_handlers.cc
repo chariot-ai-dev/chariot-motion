@@ -1,10 +1,12 @@
 // WcTraj: canned trajectories anchored at the chair.
 #include "lib/WcTraj.hh"
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
 #include "ParamsConfig.hh"
+#include "chair/numbers.hh"
 #include "TimerService.hh"
 #include "impl/wc_util.hh"
 #include "spr/spr_wire.hh"
@@ -36,7 +38,7 @@ constexpr const char* kSprStream = "/Spr_meteor/grid";
 void WcTraj::init(WcTrajState& s) {
     const auto cfg = ::theia::runtime::get_config().node(kNodeName);
     s.base.profile = cfg.str("profile", "off");
-    s.base.v_cruise = cfg.f64("v_cruise", 0.8);
+    if (const double v = cfg.f64("v_cruise", 0); v > 0) s.base.v_cruise = std::min(v, ::chair::num::speed_max);
     s.base.radius = cfg.f64("radius", 3.0);
     s.base.s_stop = cfg.f64("length", 10.0);
     s.base.accel = cfg.f64("accel", 0.4);
@@ -47,7 +49,7 @@ void WcTraj::init(WcTrajState& s) {
     pg_join<EgoState>();
     s.grid_on = cfg.boolean("grid_stop", false);
     s.gp.min_gap = cfg.f64("min_gap", s.gp.min_gap);
-    s.gp.decel = cfg.f64("stop_decel", s.gp.decel); s.gp.range = cfg.f64("grid_range", s.gp.range);
+    s.gp.range = cfg.f64("grid_range", s.gp.range);
     s.gp.min_cells = int(cfg.u32("grid_min_cells", uint32_t(s.gp.min_cells)));
     s.gp.persist_k = int(cfg.u32("persist_k", uint32_t(s.gp.persist_k))); s.gp.persist_n = int(cfg.u32("persist_n", uint32_t(s.gp.persist_n)));
     s.grid = std::make_unique<::wc::GridMemory>(s.gp);

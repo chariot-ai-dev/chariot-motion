@@ -17,8 +17,6 @@ void WcCtrl::init(WcCtrlState& s) {
     p.lookahead_time = cfg.f64("lookahead_time", p.lookahead_time);
     p.max_steer = cfg.f64("max_steer", p.max_steer);
     p.steer_rate = cfg.f64("steer_rate", p.steer_rate);
-    p.v_max = cfg.f64("v_max", p.v_max);
-    p.comfort_decel = cfg.f64("comfort_decel", p.comfort_decel);
     s.wheelbase = p.wheelbase;
     s.ctl = std::make_unique<::wc::WcControl>(p);
     pg_join<EgoState>();

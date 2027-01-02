@@ -80,7 +80,7 @@ int main() {
     }
     {
         const double dt = 0.02;
-        UnicycleParams up;                    // v_max 1.5, w_max 1.0, lat 1.0, accel 0.5, decel 0.7, yaw_accel 2.0
+        UnicycleParams up; up.accel_max = 0.5; up.decel_max = 0.7; up.yaw_accel = 2.0;   // v_max 1.5, w_max 1.0, lat 1.0; what is tested is how they work, not what the chair has
         // straight: the speed command integrates the acceleration at <= accel_max, then holds v_max
         UnicycleCommand u(up);
         for (int i = 0; i < 100; ++i) u.step(2.0, 0.0, u.v(), 2.0, dt);   // the plant follows exactly

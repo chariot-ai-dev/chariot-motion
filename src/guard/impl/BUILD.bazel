@@ -1,0 +1,55 @@
+# source: system/guard/package.art. Written once by the generator, ours since.
+#
+# Impl slice — handler bodies. The user owns this BUILD.bazel after
+# first emit (you may want to add per-FC test_*.cc files; gen-fc
+# won't reach in and squash that).
+
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+package(default_visibility = ["//visibility:public"])
+
+# State structs (write-once, app-owned). A leaf header-only target so
+# BOTH the lib (which #includes "impl/<Node>_state.hh" as the GenServer
+# State type) and the impl can depend on it WITHOUT a lib<->impl cycle:
+#   guard_state  ←  lib  ←  impl
+cc_library(
+    name = "guard_state",
+    hdrs = [
+        "ChairGuard_state.hh",
+    ],
+    # The lib #includes these as "impl/<Node>_state.hh", so the include
+    # root is the FC out_dir (one above impl/).
+    includes = [".."],
+    copts = ["-std=c++17", "-fPIC"],
+    deps = [
+        "//guard:chair_guard",
+        "//guard:engage",
+        "@chariot_spatial//ground:map_shelf",
+        "@pero_theia//platform/runtime:runtime",
+    ],
+)
+
+cc_library(
+    name = "guard_impl",
+    srcs = [
+        "ChairGuard_handlers.cc",
+    ],
+    copts = [
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-fPIC",
+    ],
+    deps = [
+        "//guard:chair_guard",
+        "//guard:engage",
+        "//src/guard/lib:guard_lib",
+        "@chariot_contracts//include/chair:convert",
+    ],
+)
+
+# For //guard:numbers_test, which reads them.
+filegroup(
+    name = "sources",
+    srcs = glob(["*.hh", "*.cc"]),
+)

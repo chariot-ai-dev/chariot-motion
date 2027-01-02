@@ -6,6 +6,7 @@
 
 #include "ParamsConfig.hh"
 #include "TimerService.hh"
+#include "impl/mav_map.hh"
 #include "impl/wc_util.hh"
 
 namespace ara::wc {
@@ -22,6 +23,7 @@ void WcArbiter::init(WcArbiterState& s) {
     p.arm_timeout_ms = cfg.u32("arm_timeout_ms", uint32_t(p.arm_timeout_ms));
     s.arb = std::make_unique<::wc::Arbiter>(p);
     pg_join<WcProposal>();
+    pg_join<WcRequestCast>();
     pg_join<MavHealth>();
     pg_join<MavState>();
     pg_join<MavEvent>();
@@ -56,6 +58,7 @@ void WcArbiter::handle_info(const char* info, WcArbiterState& s) {
 
 void WcArbiter::handle_cast(const WcProposal& p, WcArbiterState& s) {
     if (!s.arb->forward()) return;                       // the gate: only in AUTO
+    s.arb->on_command(p.v, p.omega, mono_ms());          // how long it has been told to stand: then the brake closes
     MavDriveCmd c{};
     c.ts_ms = mono_ms(); c.v = p.v; c.omega = p.omega; c.seq = ++s.cmd_seq;
     broadcast_cmd_out_cmd(c);
@@ -63,22 +66,28 @@ void WcArbiter::handle_cast(const WcProposal& p, WcArbiterState& s) {
 }
 
 void WcArbiter::handle_cast(const MavHealth& h, WcArbiterState& s) {
-    s.arb->on_health(static_cast<::wc::mav::Link>(static_cast<int>(h.link)),
-                     static_cast<::wc::mav::Drive>(static_cast<int>(h.drive)), mono_ms());
+    s.arb->on_health(link_of(h.link), drive_of(h.drive), mono_ms());
 }
 
 void WcArbiter::handle_cast(const MavState& st, WcArbiterState& s) {
-    s.arb->on_state(st.mode, st.armed, st.ekf_position_ok, mono_ms());
+    s.arb->on_state(st.mode, st.armed, st.ekf_position_ok, mono_ms(), brake_of(st.parking_brake));
 }
 
 void WcArbiter::handle_cast(const MavEvent& e, WcArbiterState& s) {
-    const int k = static_cast<int>(e.kind);
-    if (k == 21) {                                       // MAV_EV_REPLY to one of our requests
+    const ::wc::mav::Ev ev = event_of(e.kind);
+    if (ev == ::wc::mav::Ev::REPLY) {                    // to one of our requests, or to somebody else's
         if (std::strcmp(e.text, act_source) == 0)
             s.arb->on_mav_reply(static_cast<::wc::MavAct>(e.code), e.name, mono_ms());
         return;
     }
-    if (k <= 20) s.arb->on_event(static_cast<::wc::mav::Ev>(k), mono_ms());
+    if (ev != ::wc::mav::Ev::OTHER) s.arb->on_event(ev, mono_ms());
+}
+
+void WcArbiter::handle_cast(const WcRequestCast& m, WcArbiterState& s) {
+    if (m.kind != system_wc_WcRequestKind_WcRequestKind_WC_REQ_ENGAGE && m.kind != system_wc_WcRequestKind_WcRequestKind_WC_REQ_DISENGAGE) return;
+    WcRequest req{}; req.kind = m.kind;
+    std::snprintf(req.source, sizeof req.source, "%.*s", int(sizeof m.source - 1), m.source);
+    handle_call(req, s);
 }
 
 WcReply WcArbiter::handle_call(const WcRequest& req, WcArbiterState& s) {

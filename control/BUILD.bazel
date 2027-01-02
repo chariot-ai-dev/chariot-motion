@@ -12,6 +12,7 @@ cc_library(
     hdrs = ["include/nina_control/nina_control.hh"],
     includes = ["include"],
     copts = COPTS,
+    deps = ["@chariot_contracts//include/chair"],
 )
 
 cc_test(
@@ -19,4 +20,10 @@ cc_test(
     srcs = ["test/nina_control_test.cc"],
     deps = [":control"],
     copts = COPTS + ["-UNDEBUG"],
+)
+
+# For //guard:numbers_test, which reads them.
+filegroup(
+    name = "sources",
+    srcs = glob(["include/**/*.hh", "src/*.cc"]),
 )

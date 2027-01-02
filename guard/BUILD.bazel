@@ -1,0 +1,147 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+COPTS = ["-std=c++17", "-Wall", "-Wextra", "-fPIC"]
+
+# The last look at a command before it leaves: map, people, near field. Depends on nothing of the planner or the rules.
+cc_library(
+    name = "last_check",
+    srcs = ["last_check.cc"],
+    hdrs = ["last_check.hh"],
+    copts = COPTS,
+    linkopts = ["-lm"],
+    deps = ["@chariot_contracts//include/chair"],
+)
+
+# A plan in space and time -> speed and turn rate for now.
+cc_library(
+    name = "follower",
+    srcs = ["follower.cc"],
+    hdrs = ["follower.hh"],
+    copts = COPTS,
+    linkopts = ["-lm"],
+    deps = ["@chariot_contracts//include/chair"],
+)
+
+# A missing camera, map, pose or track list -> slower, or stop and hand over.
+cc_library(
+    name = "faults",
+    srcs = ["faults.cc"],
+    hdrs = ["faults.hh"],
+    copts = COPTS,
+    linkopts = ["-lm"],
+    deps = ["@chariot_contracts//include/chair"],
+)
+
+# The three in their order: what the node runs, and a simulator.
+cc_library(
+    name = "chair_guard",
+    hdrs = ["chair_guard.hh"],
+    copts = COPTS,
+    deps = [":faults", ":follower", ":last_check"],
+)
+
+# When self-driving begins and ends.
+cc_library(
+    name = "engage",
+    hdrs = ["engage.hh"],
+    copts = COPTS,
+    deps = ["@chariot_contracts//include/chair"],
+)
+
+cc_test(
+    name = "engage_test",
+    srcs = ["engage_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    deps = [":engage"],
+)
+
+cc_library(
+    name = "world_for_tests",
+    testonly = True,
+    hdrs = ["world_for_tests.hh"],
+    deps = ["@chariot_contracts//include/chair"],
+)
+
+cc_test(
+    name = "last_check_test",
+    size = "medium",
+    srcs = ["last_check_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    deps = [":last_check", ":world_for_tests"],
+)
+
+cc_test(
+    name = "reference_test",
+    srcs = ["reference_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    data = ["testdata/reference_cases.txt"],
+    env = {"REFERENCE_CASES": "$(rootpath testdata/reference_cases.txt)"},
+    deps = [":last_check", ":world_for_tests"],
+)
+
+cc_test(
+    name = "follower_test",
+    srcs = ["follower_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    deps = [":follower"],
+)
+
+cc_test(
+    name = "chair_guard_test",
+    srcs = ["chair_guard_test.cc", "//test:check.hh"],
+    copts = COPTS,
+    deps = [":chair_guard", ":world_for_tests"],
+)
+
+# Numbers for a decision, not a test: what the last check costs in a crowd.
+cc_binary(
+    name = "crowd_tool",
+    testonly = True,
+    srcs = ["crowd_tool.cc"],
+    copts = COPTS,
+    deps = [":chair_guard", ":world_for_tests"],
+)
+
+# What a look costs in a full scene, for this PC and for the board:
+#   aarch64-none-linux-gnu-g++ -std=c++17 -O2 -static -mcpu=cortex-a72 -I. -I<contracts>/include guard/{look_bench,last_check,follower,faults}.cc
+cc_binary(
+    name = "look_bench",
+    testonly = True,
+    srcs = ["look_bench.cc"],
+    copts = COPTS,
+    deps = [":chair_guard", ":world_for_tests"],
+)
+
+# No program here keeps its own value of a number of chair/numbers.hh.
+SOURCES = [
+    "//control:sources",
+    "//src/guard/impl:sources",
+    "//src/impl:sources",
+    "//wc:sources",
+    ":sources",
+]
+
+filegroup(
+    name = "sources",
+    srcs = glob(
+        ["*.hh", "*.cc"],
+        exclude = ["*_test.cc", "world_for_tests.hh"],
+    ) + ["//system/guard:package.art", "//system/wc:package.art"],
+)
+
+cc_test(
+    name = "numbers_test",
+    srcs = ["numbers_test.cc", "//test:check.hh"],
+    args = ["$(rootpaths %s)" % s for s in SOURCES],
+    copts = COPTS,
+    data = SOURCES,
+    deps = [
+        ":last_check",
+        "//control",
+        "//wc:wc_core",
+        "//wc:wc_grid",
+        "@chariot_contracts//include/chair",
+    ],
+)
