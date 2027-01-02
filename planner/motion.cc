@@ -250,7 +250,9 @@ void steer(const State& s, const chair::Pose2* leg, int n, int dir, int& from, L
         const double part = clip(1 + over / unit, 0, 1), turn = chair::wrap(b.heading - a.heading), want = a.heading + part * turn;
         const double beside = -(car.x - a.x - part * (b.x - a.x)) * std::sin(want) + (car.y - a.y - part * (b.y - a.y)) * std::cos(want);
         const double off = chair::wrap(car.h - want);
-        car.go(dir * turn / unit - 20 * beside - dir * 9 * off);                // the reference's Tracker: 1/m2, 1/m
+        // the reference's Tracker: 1/m2, 1/m. On the last half metre it is the heading that it ends with that counts more than a centimetre beside
+        const bool ending = std::hypot(leg[n - 1].x - car.x, leg[n - 1].y - car.y) < 0.5;
+        car.go(dir * turn / unit - (ending ? 14 : 20) * beside - dir * (ending ? 18 : 9) * off);
     }
 }
 
