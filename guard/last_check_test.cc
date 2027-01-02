@@ -167,10 +167,12 @@ TEST(getting_out_is_always_possible) {
         for (int a = -2; a <= 3; ++a) for (int b = -6; b <= 6; ++b) {
             const double v = 0.1 * a, w = 0.1 * b; if (a == 0) continue;
             bool away = true;
-            for (const Turns& h : {Turns{}, Turns{num::turn_accel_max, 1}, Turns{2 * num::decel_sure / num::track, 0}})
+            for (const Turns& h : {Turns{}, Turns{num::turn_accel_max, 1}, Turns{2 * num::decel_sure / num::track, 0}}) {
+                if (!away) break;
+                const auto way = drive(q.s, v, w, 0.02, 1, h);
                 for (const auto& c : cells) {
                     double was = -1;
-                    for (const auto& s : drive(q.s, v, w, 0.02, 1, h)) {
+                    for (const auto& s : way) {
                         double d = 1e9;
                         for (const P& p : c.p) d = std::min(d, to_disc(s.p, kHullB, p.x, p.y));
                         const Pose2 to = inverse(s.p); std::vector<P> seen; for (const P& p : c.p) { const Pose2 m = compose(to, {p.x, p.y, 0}); seen.push_back({m.x, m.y}); }
@@ -179,10 +181,12 @@ TEST(getting_out_is_always_possible) {
                                 const P &m = seen[e], &n = seen[(e + 1) % 4]; const double ux = n.x - m.x, uy = n.y - m.y, t = std::clamp(((p.x - m.x) * ux + (p.y - m.y) * uy) / (ux * ux + uy * uy), 0.0, 1.0);
                                 d = std::min(d, std::hypot(m.x + t * ux - p.x, m.y + t * uy - p.y));
                             }
-                        if (was < 0) was = d; else if (d < was - 1e-6) away = false;
+                        if (was < 0) was = d; else if (d < was - 1e-6) { away = false; break; }
                     }
-                    if (!overlap(outline({}, kBoxB), c.p) && touches(drive(q.s, v, w, 0.02, 1, h), kBoxB, {c})) away = false;
+                    if (!away) break;
+                    if (!overlap(outline({}, kBoxB), c.p) && touches(way, kBoxB, {c})) away = false;
                 }
+            }
             if (!away) continue;
             ++ways_out; ++out; const bool pass = q.passes(v, w); held += !pass;
             if (!pass && std::getenv("SHOW")) std::printf("  thing %.3f %.3f: %.1f %.1f is held\n", x, y, v, w);
@@ -332,7 +336,7 @@ Scene draw(std::mt19937& r, double crowd) {
 
 TEST(drawn_worlds_nothing_passes_that_the_second_judge_sees_touching) {
     int passed = 0, refused = 0, near = 0, bad = 0, worse = 0, no_reason = 0;
-    int by[5] = {}; double us = 0; long calls = 0;
+    int by[6] = {}; double us = 0; long calls = 0;
     const auto t0 = std::chrono::steady_clock::now();
     const auto cpu = [] { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return double(t.tv_sec) * 1e6 + double(t.tv_nsec) * 1e-3; };
     for (int i = 0; i < g_worlds; ++i) {
@@ -384,11 +388,13 @@ TEST(drawn_worlds_nothing_passes_that_the_second_judge_sees_touching) {
         const auto cells = q.m.cells(6);
         if (any([&](const auto& o) { return touches(o, kBoxB, cells); })) ++by[1];
         else if (touches(drive(q.s, v, w, 0.02, 0.5), kHullB, road) || touches(drive(q.s, v, w, 0.02, 0.5, how[1]), kHullB, road)) ++by[2];
+        // people within the 8 mm that are added for the turns between those looked at, or who come to it in the 0.05 s after it stands
+        else if (Body more{kBoxB.f + 0.009, kBoxB.r + 0.009, kBoxB.s + 0.009}; any([&](auto o) { for (int k = 1; k <= 6; ++k) { o.push_back(o.back()); o.back().t += 0.01; } return meets(o, more, q.s.people, true); })) ++by[5];
         else { ++by[close ? 3 : 4]; if (std::getenv("SHOW")) std::printf("  seed %u: %s, reason %d at %.3f %.3f, v %.2f w %.2f -> %.2f %.2f, %zu people\n", g_seed + unsigned(i), close ? "near" : "nothing", int(c.reason), c.x, c.y, q.s.v, q.s.w, v, w, q.s.people.size()); }
     }
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::printf("  %d worlds in %.1f s: %d passed, %d refused; %d began too near. %.1f us a look\n", g_worlds, s, passed, refused, near, us / double(calls));
-    std::printf("  refused: %d it does touch what was drawn; %d only the cells (0.10 m) it lies in; %d only with half the braking; %d began too near; %d for nothing\n", by[0], by[1], by[2], by[3], by[4]);
+    std::printf("  refused: %d it does touch what was drawn; %d only the cells (0.10 m) it lies in; %d only with half the braking; %d only the 8 mm and 0.05 s more for people; %d began too near; %d for nothing\n", by[0], by[1], by[2], by[5], by[3], by[4]);
     CHECK_EQ(bad, 0); CHECK_EQ(worse, 0); CHECK_EQ(no_reason, 0);
     CHECK(by[4] * 150 <= g_worlds);                                       // tight: 0.4 % in 440 000 worlds, nearly all of them people who reach a standing chair within hundredths of a second, too
     CHECK(passed > g_worlds / 10);

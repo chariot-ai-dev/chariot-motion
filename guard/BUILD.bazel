@@ -104,6 +104,16 @@ cc_binary(
     deps = [":chair_guard", ":world_for_tests"],
 )
 
+# What a look costs in a full scene, for this PC and for the board:
+#   aarch64-none-linux-gnu-g++ -std=c++17 -O2 -static -mcpu=cortex-a72 -I. -I<contracts>/include guard/{look_bench,last_check,follower,faults}.cc
+cc_binary(
+    name = "look_bench",
+    testonly = True,
+    srcs = ["look_bench.cc"],
+    copts = COPTS,
+    deps = [":chair_guard", ":world_for_tests"],
+)
+
 # No program here keeps its own value of a number of chair/numbers.hh.
 SOURCES = [
     "//control:sources",

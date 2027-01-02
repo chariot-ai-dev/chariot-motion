@@ -93,6 +93,8 @@ private:
             if (asks(k).result == chair::CheckResult::passed) { yes = k; break; }
             no = k;
         }
+        // Where not even a stop passes nothing slower does: then stand, and do not look for it.
+        if (yes == 0 && asks(0).result != chair::CheckResult::passed) return 0;
         for (int i = 0; i < 5 && (no - yes) * all > 0.004f; ++i) {
             const float k = (yes + no) / 2;
             if (k * all < kLeast) break;

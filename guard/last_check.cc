@@ -41,6 +41,11 @@ At between(const At& a, const At& b, double f) {
     const double h = a.h + f * (b.h - a.h);
     return {a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), h, std::cos(h), std::sin(h), a.t + f * (b.t - a.t), a.way + f * (b.way - a.way)};
 }
+// (c, s) turned on by the small angle a (a step's, under 0.1 rad: right to 1e-13), for a tenth of what sin and cos cost.
+void turn_on(double& c, double& s, double a) {
+    const double q = a * a, sa = a * (1 - q / 6 * (1 - q / 20 * (1 - q / 42))), ca = 1 - q / 2 * (1 - q / 12 * (1 - q / 30)), was = c;
+    c = c * ca - s * sa; s = s * ca + was * sa;
+}
 double near_to(double v, double goal, double most) { return v + std::clamp(goal - v, -most, most); }
 // tail: a stop's last piece goes no faster than what is left of the speed in so many seconds.
 double toward(double v, double goal, double up, double down, double dt, double tail = 0) {
@@ -358,12 +363,12 @@ chair::Check LastCheck::look(uint64_t now_ns, const PoseAt& pose, const MapView&
         g[n++] = {t_now + delay + s_.hold, 0, 0};
         const double turn = how == Look::kGone ? 2 * num::decel_sure / num::track : num::turn_accel_max;
         const double down = num::decel_sure * share, turn_down = turn * share, arm = num::track / 2;
-        double x = 0, y = 0, h = 0, sv = pose.v, sw = pose.w, t = 0, way = 0;
+        double x = 0, y = 0, h = 0, ch = 1, sh = 0, sv = pose.v, sw = pose.w, t = 0, way = 0;
         r.n = 0; r.now = -1;
         for (int i = 0;;) {
             if (r.now < 0 && t >= t_now - 1e-9) r.now = r.n;
             if (r.n == kPoses) return false;
-            r.p[r.n++] = {x, y, h, std::cos(h), std::sin(h), t, way};
+            r.p[r.n++] = {x, y, h, ch, sh, t, way};
             while (i + 1 < n && t >= g[i + 1].from - 1e-9) ++i;
             if (i == n - 1 && sv == 0 && sw == 0) {                      // it stands, and for a moment more people come to where it stands: when exactly it does is not known
                 if (r.n == kPoses || r.now < 0) return false;
@@ -381,8 +386,11 @@ chair::Check LastCheck::look(uint64_t now_ns, const PoseAt& pose, const MapView&
                 nv = (l + r2) / 2; nw = (r2 - l) / num::track;
                 if (std::fabs(nv) < 1e-9 && std::fabs(nw) < 1e-9) nv = nw = 0;
             } else { nv = toward(sv, g[i].v, num::decel_sure, down, dt, tail); nw = toward(sw, g[i].w, turn, turn_down, dt, tail); }
-            const double by = (sv + nv) / 2 * dt, a = (sw + nw) / 2 * dt, mid = h + a / 2;
-            x += by * std::cos(mid); y += by * std::sin(mid); h += a; t += dt; way += std::fabs(by) + kReach * std::fabs(a);
+            const double by = (sv + nv) / 2 * dt, a = (sw + nw) / 2 * dt;
+            if (a != 0) turn_on(ch, sh, a / 2);
+            x += by * ch; y += by * sh; h += a;
+            if (a != 0) turn_on(ch, sh, a / 2);
+            t += dt; way += std::fabs(by) + kReach * std::fabs(a);
             sv = nv; sw = nw;
         }
     };

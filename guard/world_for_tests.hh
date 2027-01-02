@@ -130,13 +130,16 @@ inline std::vector<Step> drive(const Scene& s, double v, double w, double hold, 
 // Does the outline touch one of the things on that way?
 inline bool touches(const std::vector<Step>& way, const Body& b, const std::vector<Poly>& things) {
     double since = 1e9; const Step* last = nullptr;
+    struct Round { double x = 0, y = 0, r = 0; }; std::vector<Round> all;         // a circle round each: who is out of reach is not asked
+    for (const auto& q : things) { Round c; for (const P& p : q.p) { c.x += p.x / double(q.p.size()); c.y += p.y / double(q.p.size()); } for (const P& p : q.p) c.r = std::max(c.r, std::hypot(p.x - c.x, p.y - c.y)); all.push_back(c); }
+    const double reach = std::hypot(std::max(b.f, b.r), b.s) + 0.01;
     for (const Step& s : way) {
         if (last) since += std::hypot(s.p.x - last->p.x, s.p.y - last->p.y) + 1.06 * std::fabs(s.p.heading - last->p.heading);
         last = &s;
         if (since < 0.001 && &s != &way.back()) continue;                         // a pose per millimetre
         since = 0;
         const auto o = outline(s.p, b);
-        for (const auto& q : things) if (overlap(o, q.p)) return true;
+        for (size_t i = 0; i < things.size(); ++i) { const double dx = all[i].x - s.p.x, dy = all[i].y - s.p.y, r = all[i].r + reach; if (dx * dx + dy * dy <= r * r && overlap(o, things[i].p)) return true; }
     }
     return false;
 }
