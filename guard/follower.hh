@@ -30,8 +30,9 @@ public:
     // The last check said no to the plan with this seq: its way is not taken any more, a newer plan's is.
     void refuse(uint32_t plan_seq) { refused_ = plan_seq; has_refused_ = true; }
     // What really left, when it was not what step() said: the rates start from there.
-    void sent(float v, float w) { v_ = v; w_ = w; }
-    void reset() { v_ = w_ = 0; last_ns_ = 0; has_refused_ = false; }
+    // coming: not a command but the speed the chair will have when the next one takes effect, after a full stop.
+    void sent(float v, float w, bool coming = false) { v_ = v; w_ = w; coming_ = coming; }
+    void reset() { v_ = w_ = 0; coming_ = false; last_ns_ = 0; has_refused_ = false; }
     chair::Reason reason() const { return why_; }      // why not along the way: fault, or none
 
 private:
@@ -39,7 +40,7 @@ private:
     float v_ = 0, w_ = 0;
     uint64_t last_ns_ = 0;
     uint32_t refused_ = 0;
-    bool has_refused_ = false;
+    bool has_refused_ = false, coming_ = false;
     chair::Reason why_ = chair::Reason::none;
 };
 

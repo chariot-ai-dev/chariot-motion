@@ -30,6 +30,7 @@ Ref at(const chair::PlanPoint* p, uint32_t n, double t) {
     if (t >= p[n - 1].t) r.v = r.w = 0;
     return r;
 }
+constexpr double kFarOff = 0.3;             // m/s: farther from the last command the measured speed is not believed
 double near_to(double a, double b, double most) { return a + std::clamp(b - a, -most, most); }
 }  // namespace
 
@@ -52,9 +53,22 @@ bool Follower::step(uint64_t now_ns, const chair::PoseAt& pose, const chair::Pla
     const bool way = known && plan.result == chair::PlanResult::good && plan_age <= num::plan_age_max &&
                      !(has_refused_ && plan.seq == refused_) && sane(plan.way.data(), plan.n_way, uint32_t(plan.way.size()));
     why_ = way ? chair::Reason::none : chair::Reason::fault;
+    // A stop begins from the speed the chair has, not from the last command: while it gets faster that one is above its speed, and lowering it step by step left
+    // the chair getting faster for a while yet. And so far below it as makes the wheels, which run behind, slow down by decel_sure. The turn goes with it: the same
+    // bend. Only ever down, never below 0. A measured speed far from the command is not believed: one step more than else, no further.
+    const auto brakes = [&](double to) {
+        if (!placed || v_ == 0) return;
+        const double dir = v_ < 0 ? -1 : 1, has = dir * pose.v, was = dir * v_;
+        // its speed when this takes effect: until then it still follows the last command upwards
+        const double then = coming_ ? std::min(has, was) : has + std::clamp(was - has, 0.0, num::accel_max * (pose_age + num::brake_delay));
+        double from = std::max({0.0, dir * to, then - num::decel_sure * s_.lag});
+        if (std::fabs(has - was) > kFarOff) from = std::max(from, was - num::decel_sure * dt);
+        if (from >= was) return;
+        w_ = float(w_ * from / was); v_ = float(dir * from);
+    };
     // A way to stop is over after a few seconds; then it says "stand here", and so does its end.
     const bool stop = !way && known && sane(plan.stop.data(), plan.n_stop, uint32_t(plan.stop.size()));
-    if (!way && !stop) { rates(0, 0, num::decel_sure); return false; }
+    if (!way && !stop) { brakes(0); coming_ = false; rates(0, 0, num::decel_sure); return false; }
 
     const chair::PlanPoint* p = way ? plan.way.data() : plan.stop.data();
     const uint32_t n = way ? plan.n_way : plan.n_stop;
@@ -73,7 +87,8 @@ bool Follower::step(uint64_t now_ns, const chair::PoseAt& pose, const chair::Pla
     gv = dir * std::clamp(dir * gv, 0.0, most);
     if (std::fabs(r.v) < 1e-3 && std::fabs(gv) < 0.02) gv = 0;             // it is there: a true zero, or it never stands
     // On a way to stop it is never faster than that way asks, whatever it is behind.
-    if (stop) gv = dir * std::min(dir * gv, std::fabs(r.v));
+    if (stop) { gv = dir * std::min(dir * gv, std::fabs(r.v)); brakes(gv); }
+    coming_ = false;
     double gw = 0;
     if (std::fabs(gv) > 1e-3) gw = r.w + std::fabs(gv) * (dir * s_.k_across * across * (std::fabs(off) < 1e-6 ? 1 : std::sin(off) / off) + s_.k_heading * std::sin(off));
     else if (std::fabs(r.v) < 1e-3 && r.w != 0) gw = r.w + 1.5 * off;    // it turns where it stands
