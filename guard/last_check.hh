@@ -1,0 +1,45 @@
+// last_check.hh: may this command leave? The last look before the wheels (CH-DES-010). Pure: no clock, no allocation.
+// It knows no plan, no rule and no word, and shares no code with those who do: it takes the map, the people and the
+// near-field sensors, rolls the driving box over the commands still on their way, this one and a full stop after it, and
+// says what that would touch. README.md says what counts as touching, and where it is stricter or looser than it seems.
+#pragma once
+#include <array>
+#include <cstdint>
+
+#include "chair/chair.hh"
+#include "chair/numbers.hh"
+
+namespace guard {
+
+struct CheckSettings {                     // only this program needs them; all others are chair/numbers.hh
+    float hold = 0.02f;                    // s a command stays before the next check can stop it: the caller's period
+    float weak = 0.5f;                     // with this share of decel_sure the hull itself still stays off road, kerb and drop
+    float sure_place = 2.0f;               // sigmas of a person's place the hull stays clear of ...
+    float sure_speed = 1.0f;               // ... and of the speed, times the time. They may stop, too: that is not in here
+    float keep = 0.9f;                     // what is nearer than the box already may come this share of its distance near, no more
+};
+
+class LastCheck {
+public:
+    explicit LastCheck(const CheckSettings& s = {}) : s_(s) {}
+
+    // passed: v, w may be sent. stopped: send 0, 0 instead. By hand: passed or warned, never stopped; the reason and the
+    // place are then those for which it would have stopped. Remembers what was let through: it is on its way for brake_delay.
+    chair::Check check(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Nears&,
+                       float v, float w, bool by_hand);
+
+    // The same question without consequences, for one who looks for a command that passes. sent() then says which one left.
+    chair::Check look(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Nears&,
+                      float v, float w) const;
+    void sent(uint64_t now_ns, float v, float w);
+
+    const CheckSettings& settings() const { return s_; }
+
+private:
+    struct Sent { uint64_t t_ns = 0; float v = 0, w = 0; };
+    CheckSettings s_;
+    std::array<Sent, 64> sent_{};          // ring; 64 x 20 ms is far more than pose_age_max + brake_delay
+    uint32_t n_sent_ = 0;
+};
+
+}  // namespace guard

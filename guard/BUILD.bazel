@@ -1,0 +1,25 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+COPTS = ["-std=c++17", "-Wall", "-Wextra", "-fPIC"]
+
+# The last look at a command before it leaves: map, people, near field. Depends on nothing of the planner or the rules.
+cc_library(
+    name = "last_check",
+    srcs = ["last_check.cc"],
+    hdrs = ["last_check.hh"],
+    copts = COPTS,
+    linkopts = ["-lm"],
+    deps = ["@chariot_contracts//include/chair"],
+)
+
+# A plan in space and time -> speed and turn rate for now.
+cc_library(
+    name = "follower",
+    srcs = ["follower.cc"],
+    hdrs = ["follower.hh"],
+    copts = COPTS,
+    linkopts = ["-lm"],
+    deps = ["@chariot_contracts//include/chair"],
+)

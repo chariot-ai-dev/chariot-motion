@@ -1,0 +1,402 @@
+#include "guard/last_check.hh"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace guard {
+namespace {
+
+using namespace chair;
+namespace num = chair::num;
+
+constexpr double kStep = 0.008;            // m: no point of the outline moves farther between two poses
+constexpr int kPoses = 1400;
+constexpr double kTouch = 0.002;            // m: nearer than this to the hull counts as at it
+constexpr double kReach = 1.0512;          // m: the box's farthest corner from the axle's middle, hypot(box_front, box_side)
+constexpr double kSoon = 20e6;             // ns a stamp may lie ahead of now: the clocks' mapping, never more
+
+struct Rect { double front, rear, left, right; };                       // m from the axle's middle
+constexpr Rect kBox{num::box_front, num::box_rear, num::box_side, num::box_side};
+constexpr Rect kHull{num::hull_front, num::hull_rear, num::hull_side, num::hull_side};
+constexpr double kMargin = num::box_rear - num::hull_rear;               // the least of the box's over the hull
+
+struct At { double x, y, h, c, s, t, way; };                             // t: s after the pose; way: m its outline moved at most
+struct Roll { int n = 0, now = 0; std::array<At, kPoses> p; };
+
+// Things in this order: each has its own room beside the chair, when it stands too near already.
+enum Group { kGround, kThing, kSector, kGroups };
+
+struct Hit { int k = std::numeric_limits<int>::max(); Reason why = Reason::none; double x = 0, y = 0; };
+
+At between(const At& a, const At& b, double f) {
+    const double h = a.h + f * (b.h - a.h);
+    return {a.x + f * (b.x - a.x), a.y + f * (b.y - a.y), h, std::cos(h), std::sin(h), a.t + f * (b.t - a.t), a.way + f * (b.way - a.way)};
+}
+double near_to(double v, double goal, double most) { return v + std::clamp(goal - v, -most, most); }
+double toward(double v, double goal, double up, double down, double dt) {
+    if (v * goal < 0) {                                                  // the other way: first to a stand
+        const double left = std::fabs(v) - down * dt;
+        return left > 0 ? std::copysign(left, v) : 0.0;
+    }
+    return near_to(v, goal, (std::fabs(goal) < std::fabs(v) ? down : up) * dt);
+}
+
+// A square of half width h, turned by (c, s), against the outline at `a`: metres between them along the axis that parts
+// them best. Never more than the true distance; <= 0 exactly when they overlap.
+double apart(const At& a, const Rect& r, double px, double py, double h, double c, double s) {
+    const double dx = px - a.x, dy = py - a.y;
+    const double hx = (r.front + r.rear) / 2, hy = (r.left + r.right) / 2;
+    const double bx = a.c * dx + a.s * dy - (r.front - r.rear) / 2, by = -a.s * dx + a.c * dy - (r.left - r.right) / 2;
+    const double cr = a.c * c + a.s * s, sr = a.c * s - a.s * c;         // the square's direction seen from the chair
+    const double ac = std::fabs(cr), as = std::fabs(sr), e = h * (ac + as);
+    return std::max({std::fabs(bx) - hx - e, std::fabs(by) - hy - e,
+                     std::fabs(cr * bx + sr * by) - h - (hx * ac + hy * as),
+                     std::fabs(-sr * bx + cr * by) - h - (hx * as + hy * ac)});
+}
+
+struct Square { double x, y, h, c, s; Group g; Reason why; bool road; };
+
+}  // namespace
+
+void LastCheck::sent(uint64_t now_ns, float v, float w) {
+    if (!std::isfinite(v) || !std::isfinite(w)) v = w = 0;
+    sent_[n_sent_++ % sent_.size()] = {now_ns, v, w};
+}
+
+chair::Check LastCheck::check(uint64_t now_ns, const PoseAt& pose, const MapView& map, const Tracks& tracks, const Nears& nears,
+                              float v, float w, bool by_hand) {
+    if (by_hand && std::isfinite(v) && std::isfinite(w)) {               // a person may turn faster than the chair would by itself
+        v = std::clamp(v, -float(num::speed_max), float(num::speed_max)); w = std::clamp(w, -float(num::turn_max), float(num::turn_max));
+    }
+    Check c = look(now_ns, pose, map, tracks, nears, v, w);
+    if (c.result == CheckResult::stopped && by_hand) c.result = CheckResult::warned;
+    const bool goes = c.result != CheckResult::stopped;
+    sent(now_ns, goes ? v : 0.0f, goes ? w : 0.0f);
+    return c;
+}
+
+namespace {
+
+// One question: everything it needs, on the stack.
+struct Look {
+    const CheckSettings& set;
+    const PoseAt& pose;
+    Roll full, weak;
+    Hit hit;
+    double room[kGroups][4];               // front, rear, left, right: the box, or less where something is nearer already
+
+    explicit Look(const CheckSettings& s, const PoseAt& p) : set(s), pose(p) {
+        for (auto& g : room) { g[0] = num::box_front; g[1] = num::box_rear; g[2] = g[3] = num::box_side; }
+    }
+    Rect rect(Group g) const { return {room[g][0], room[g][1], room[g][2], room[g][3]}; }
+
+    // The first pose, not after `hit`, at which the square is touched; `from`: poses before it are past.
+    void against(const Roll& r, const Rect& body, const Square& q) {
+        const At& a0 = r.p[r.now];
+        // It is under the hull now, or as good as. Ground nobody saw carries the chair: it stands there. Anything else can
+        // only be a cell's width, or the chair stands on it: then it may leave it, and never go deeper.
+        const double now = apart(a0, kHull, q.x, q.y, q.h, q.c, q.s);
+        const bool under = now <= kTouch;
+        if (now <= 0 && q.why == Reason::unknown_ground && q.g == kGround) return;
+        const Rect b = under ? kHull : body;
+        const double least = !under ? 0.0 : -now > 2 * q.h ? 1e9 : now - 2e-4;
+        const int last = std::min(r.n - 1, hit.k);
+        for (int k = r.now; k <= last;) {
+            const double gap = apart(r.p[k], b, q.x, q.y, q.h, q.c, q.s) - least;
+            const double half = k + 1 < r.n ? (r.p[k + 1].way - r.p[k].way) / 2 : 0;
+            bool touch = gap <= 0;
+            if (!touch && !under && gap <= half)                         // between this pose and the next?
+                for (int i = 1; i < 8 && !touch; ++i)
+                    touch = apart(between(r.p[k], r.p[k + 1], i / 8.0), b, q.x, q.y, q.h, q.c, q.s) <= half / 8;
+            if (touch) {
+                if (k < hit.k) hit = {k, q.why, q.x, q.y};
+                return;
+            }
+            const double reach = r.p[k].way + std::max(gap - kStep / 2, 0.0);   // no nearer before its outline moved so far
+            int j = k + 1;
+            while (j <= last && r.p[j].way < reach) ++j;
+            k = j;
+        }
+    }
+
+    // What is inside the box already takes the room on the side where it leaves most, and only from its own kind.
+    void make_room(const Roll& r, const Square& q) {
+        const At& a = r.p[r.now];
+        if (apart(a, kBox, q.x, q.y, q.h, q.c, q.s) > kStep / 2 || apart(a, kHull, q.x, q.y, q.h, q.c, q.s) <= kTouch) return;
+        const double dx = q.x - a.x, dy = q.y - a.y, bx = a.c * dx + a.s * dy, by = -a.s * dx + a.c * dy;
+        const double e = q.h * (std::fabs(a.c * q.c + a.s * q.s) + std::fabs(a.c * q.s - a.s * q.c));
+        const double free[4] = {bx - e - num::hull_front, -bx - e - num::hull_rear, by - e - num::hull_side, -by - e - num::hull_side};
+        static constexpr double hull[4] = {num::hull_front, num::hull_rear, num::hull_side, num::hull_side};
+        const int i = int(std::max_element(free, free + 4) - free);
+        room[q.g][i] = std::min(room[q.g][i], hull[i] + std::max(0.0, set.keep * free[i] - kTouch / 2));
+    }
+};
+
+// Ground the chair may drive on by itself is pavement that was seen, and nothing else (CH-REQ: never onto a road).
+bool is_free(Cls c, Use u) { return (c == Cls::floor || c == Cls::ramp) && u == Use::sidewalk; }
+Square cell_of(Cls c, Use u, bool seen) {
+    Square q{}; q.g = kGround; q.why = Reason::unknown_ground;
+    if (!seen || c == Cls::unknown || c > Cls::other_obstacle || u > Use::bike_lane_green) return q;
+    if (c == Cls::kerb || c == Cls::stairs_or_drop) { q.why = Reason::step; q.road = true; return q; }
+    if (c != Cls::floor && c != Cls::ramp) { q.g = kThing; q.why = c == Cls::person ? Reason::person : Reason::thing; return q; }
+    switch (u) {
+        case Use::road: case Use::bike_lane: case Use::bike_lane_red: case Use::bike_lane_green: case Use::parking:
+            q.why = Reason::road; q.road = true; break;
+        case Use::crosswalk: q.why = Reason::crossing; q.road = true; break;
+        default: break;                                                  // grass, unknown, other: nobody said it can be driven on
+    }
+    return q;
+}
+
+struct Person { double x, y, vx, vy, pxx, pxy, pyy, sv, r, speed; Reason why; };
+
+// Metres from the box at `a` to where the person may be t seconds from now, t0 after the set's time: anywhere from here
+// straight on, for they may stop, and that widened by what is not known of place and speed.
+double to_person(const At& a, const Person& p, double t, double t0, const CheckSettings& set) {
+    const auto in = [&](double x, double y, double& bx, double& by) {
+        const double dx = x - a.x, dy = y - a.y;
+        bx = a.c * dx + a.s * dy - (kBox.front - kBox.rear) / 2; by = -a.s * dx + a.c * dy;
+    };
+    constexpr double hx = (kBox.front + kBox.rear) / 2, hy = kBox.left;
+    double ax, ay, bx, by;
+    in(p.x, p.y, ax, ay); in(p.x + p.vx * (t + t0), p.y + p.vy * (t + t0), bx, by);
+    double best = 1e18, nx = 1, ny = 0;
+    const auto take = [&](double x, double y) { const double d = x * x + y * y; if (d < best) { best = d; nx = x; ny = y; } };
+    const double ux = bx - ax, uy = by - ay, uu = ux * ux + uy * uy;
+    // does the line run through the box?
+    double lo = 0, hi = 1; bool through = true;
+    const double from[2] = {ax, ay}, dir[2] = {ux, uy}, half[2] = {hx, hy};
+    for (int i = 0; i < 2 && through; ++i) {
+        if (std::fabs(dir[i]) < 1e-9) { through = std::fabs(from[i]) <= half[i]; continue; }
+        double l = (-half[i] - from[i]) / dir[i], h = (half[i] - from[i]) / dir[i];
+        if (l > h) std::swap(l, h);
+        lo = std::max(lo, l); hi = std::min(hi, h); through = lo <= hi;
+    }
+    if (through) {                                                       // how deep: on the line, the place farthest inside
+        double deep = 0;
+        for (int i = 0; i <= 8; ++i) {
+            const double f = lo + (hi - lo) * i / 8;
+            deep = std::max(deep, std::min(hx - std::fabs(ax + f * ux), hy - std::fabs(ay + f * uy)));
+        }
+        return -p.r - deep;
+    }
+    for (const auto& e : {std::pair{ax, ay}, std::pair{bx, by}})
+        take(e.first - std::clamp(e.first, -hx, hx), e.second - std::clamp(e.second, -hy, hy));
+    if (uu > 1e-12)
+        for (const double cx : {-hx, hx}) for (const double cy : {-hy, hy}) {
+            const double s = std::clamp(((cx - ax) * ux + (cy - ay) * uy) / uu, 0.0, 1.0);
+            take(ax + s * ux - cx, ay + s * uy - cy);
+        }
+    const double d = std::sqrt(best);
+    if (d < 1e-9) return -p.r;
+    nx /= d; ny /= d;
+    const double wx = a.c * nx - a.s * ny, wy = a.s * nx + a.c * ny;
+    const double place = set.sure_place * std::sqrt(std::max(0.0, wx * wx * p.pxx + 2 * wx * wy * p.pxy + wy * wy * p.pyy));
+    const double more = std::hypot(place, set.sure_speed * p.sv * (t + t0));
+    return d - p.r - std::max(0.0, more - kMargin);                      // the box reaches them, or the hull where they may well be
+}
+
+bool sane(double v) { return std::isfinite(v); }
+
+}  // namespace
+
+chair::Check LastCheck::look(uint64_t now_ns, const PoseAt& pose, const MapView& map, const Tracks& tracks, const Nears& nears,
+                             float v, float w) const {
+    Check out;
+    const auto age = [&](uint64_t t) {                                   // s; infinite: not known, or from the future
+        if (!t || !now_ns) return std::numeric_limits<double>::infinity();
+        if (t > now_ns) return double(t - now_ns) <= kSoon ? 0.0 : std::numeric_limits<double>::infinity();
+        return double(now_ns - t) * 1e-9;
+    };
+    const double pose_age = age(pose.t_ns), map_age = age(map.t_ns), set_age = age(tracks.t_ns);
+    out.pose_age_ms = float(std::min(pose_age * 1e3, 1e6)); out.map_age_ms = float(std::min(map_age * 1e3, 1e6));
+    out.result = CheckResult::stopped; out.reason = Reason::fault;
+
+    if (!sane(v) || !sane(w) || std::fabs(v) > num::speed_max + 1e-3 || std::fabs(w) > num::turn_max + 1e-3) return out;
+    if (!(pose_age <= num::pose_age_max) || !sane(pose.p.x) || !sane(pose.p.y) || !sane(pose.p.heading) || !sane(pose.v) || !sane(pose.w) ||
+        !(pose.sigma_xy >= 0) || !(pose.sigma_heading >= 0) || std::fabs(pose.v) > 4 || std::fabs(pose.w) > 6)
+        return out;
+    if (!map.valid() || !(map_age <= num::view_age_stop) || map.epoch != pose.epoch || !sane(map.pose.x) || !sane(map.pose.y) ||
+        !sane(map.pose.heading) || !sane(map.res) || !sane(map.x0) || !sane(map.y0) || map.nx > 4096 || map.ny > 4096 || map.res < 0.01f || map.res > 0.5f)
+        return out;
+    if (!(set_age <= num::view_age_stop) || tracks.epoch != pose.epoch || tracks.n > tracks.t.size() || nears.n > nears.r.size()) return out;
+    // the map lies where the pose says: when that is less sure than the box is wider than the hull, it says nothing
+    const double since = std::max(0.0, map_age - pose_age);
+    if (pose.sigma_xy * since > kMargin || pose.sigma_heading * since * num::box_front > kMargin) return out;
+    for (uint32_t i = 0; i < tracks.n; ++i) {
+        const auto& t = tracks.t[i];
+        if (!sane(t.x) || !sane(t.y) || !sane(t.vx) || !sane(t.vy) || !sane(t.p_xy) || !(t.p_xx >= 0) || !(t.p_yy >= 0) || !(t.sigma_v >= 0) ||
+            !(t.radius >= 0) || !sane(t.p_xx) || !sane(t.p_yy) || !sane(t.sigma_v) || !sane(t.radius))
+            return out;
+    }
+
+    Look l(s_, pose);
+    // ---- the way: what was sent before, then this one, then the stop
+    const auto roll = [&](Roll& r, double share) {
+        struct Goal { double from, v, w; };
+        std::array<Goal, 67> g; int n = 0;
+        const double delay = num::brake_delay, t_now = pose_age;
+        g[n++] = {-1e9, pose.v, pose.w};                                 // what it was told before we know: it does that
+        const uint32_t have = std::min<uint32_t>(n_sent_, uint32_t(sent_.size()));
+        for (uint32_t i = n_sent_ - have; i != n_sent_; ++i) {
+            const Sent& c = sent_[i % sent_.size()];
+            if (c.t_ns > now_ns || double(now_ns - c.t_ns) > 1e9) continue;
+            const double from = t_now - double(now_ns - c.t_ns) * 1e-9 + delay;
+            if (from <= 0) { g[0].v = c.v; g[0].w = c.w; }               // took effect before the pose was measured
+            else g[n++] = {from, c.v, c.w};
+        }
+        g[n++] = {t_now + delay, v, w};
+        g[n++] = {t_now + delay + s_.hold, 0, 0};
+        const double down = num::decel_sure * share, turn_down = num::turn_accel_max * share;
+        double x = 0, y = 0, h = 0, sv = pose.v, sw = pose.w, t = 0, way = 0;
+        r.n = 0; r.now = -1;
+        for (int i = 0;;) {
+            if (r.now < 0 && t >= t_now - 1e-9) r.now = r.n;
+            if (r.n == kPoses) return false;
+            r.p[r.n++] = {x, y, h, std::cos(h), std::sin(h), t, way};
+            while (i + 1 < n && t >= g[i + 1].from - 1e-9) ++i;
+            if (i == n - 1 && sv == 0 && sw == 0) return true;
+            const double fast = std::max({std::fabs(sv), i < n - 1 ? std::fabs(g[i].v) : 0.0}) + kReach * std::max(std::fabs(sw), i < n - 1 ? std::fabs(g[i].w) : 0.0);
+            double dt = std::min(0.02, kStep / std::max(fast, 1e-3));
+            if (i + 1 < n) dt = std::min(dt, g[i + 1].from - t);
+            if (r.now < 0) dt = std::min(dt, t_now - t);
+            dt = std::max(dt, 1e-6);
+            const double nv = toward(sv, g[i].v, num::decel_sure, down, dt), nw = toward(sw, g[i].w, num::turn_accel_max, turn_down, dt);
+            const double by = (sv + nv) / 2 * dt, turn = (sw + nw) / 2 * dt, mid = h + turn / 2;
+            x += by * std::cos(mid); y += by * std::sin(mid); h += turn; t += dt; way += std::fabs(by) + kReach * std::fabs(turn);
+            sv = nv; sw = nw;
+        }
+    };
+    if (!roll(l.full, 1.0) || !roll(l.weak, std::clamp(double(s_.weak), 0.1, 1.0))) return out;
+
+    // ---- the cells it can reach
+    const Pose2 rel = compose(inverse(pose.p), map.pose);                // the map's frame seen from the chair
+    const double mc = std::cos(rel.heading), ms = std::sin(rel.heading);
+    double lo[2] = {1e9, 1e9}, hi[2] = {-1e9, -1e9};
+    for (const Roll* r : {&l.full, &l.weak})
+        for (int k = r->now; k < r->n; ++k) {
+            const At& a = r->p[k];
+            const double ex = (kBox.front - kBox.rear) / 2, hx = (kBox.front + kBox.rear) / 2;
+            const double dx = a.x + a.c * ex - rel.x, dy = a.y + a.s * ex - rel.y;
+            const double cx = mc * dx + ms * dy, cy = -ms * dx + mc * dy; // the box's middle in the map
+            const double c = std::fabs(a.c * mc + a.s * ms), s = std::fabs(a.s * mc - a.c * ms);
+            const double wx = c * hx + s * kBox.left, wy = s * hx + c * kBox.left;
+            lo[0] = std::min(lo[0], cx - wx); hi[0] = std::max(hi[0], cx + wx);
+            lo[1] = std::min(lo[1], cy - wy); hi[1] = std::max(hi[1], cy + wy);
+        }
+    const double res = map.res;
+    const long ix0 = std::lround(std::floor((lo[0] - map.x0) / res)) , ix1 = std::lround(std::ceil((hi[0] - map.x0) / res));
+    const long iy0 = std::lround(std::floor((lo[1] - map.y0) / res)), iy1 = std::lround(std::ceil((hi[1] - map.y0) / res));
+    if (ix1 - ix0 > 2000 || iy1 - iy0 > 2000) return out;
+    const double set_to_map = (double(int64_t(map.t_ns - tracks.t_ns))) * 1e-9;
+    const double oc = std::cos(pose.p.heading), os = std::sin(pose.p.heading);
+
+    std::array<Person, 32> people;
+    for (uint32_t i = 0; i < tracks.n; ++i) {                            // into the chair's frame
+        const auto& t = tracks.t[i]; auto& p = people[i];
+        const double dx = t.x - pose.p.x, dy = t.y - pose.p.y;
+        p.x = oc * dx + os * dy; p.y = -os * dx + oc * dy; p.vx = oc * t.vx + os * t.vy; p.vy = -os * t.vx + oc * t.vy;
+        p.pxx = oc * oc * t.p_xx + 2 * oc * os * t.p_xy + os * os * t.p_yy;
+        p.pyy = os * os * t.p_xx - 2 * oc * os * t.p_xy + oc * oc * t.p_yy;
+        p.pxy = (oc * oc - os * os) * t.p_xy + oc * os * (t.p_yy - t.p_xx);
+        p.sv = t.sigma_v; p.r = t.radius; p.speed = std::hypot(p.vx, p.vy);
+        p.why = t.kind == TrackKind::vehicle || t.kind == TrackKind::cyclist ? Reason::traffic : Reason::person;
+    }
+    // A cell in which somebody was seen is the track's, when one was there at that time; else it is a thing in the way.
+    const auto tracked = [&](double x, double y, double seen) {          // seen: s from the set's time to the cell's look
+        for (uint32_t i = 0; i < tracks.n; ++i) {
+            const auto& p = people[i];
+            const double dx = p.x + p.vx * seen - x, dy = p.y + p.vy * seen - y, r = p.r + res * 0.7072 + 0.1;
+            if (dx * dx + dy * dy <= r * r) return true;
+        }
+        return false;
+    };
+    const auto each_cell = [&](auto&& f) {
+        for (long iy = iy0; iy <= iy1; ++iy)
+            for (long ix = ix0; ix <= ix1; ++ix) {
+                Cls c = Cls::unknown; Use u = Use::unknown; bool seen = false; uint8_t a = 255;
+                if (ix >= 0 && iy >= 0 && ix < long(map.nx) && iy < long(map.ny)) {
+                    const size_t i = size_t(iy) * map.nx + size_t(ix);
+                    a = map.age[i]; c = Cls(map.cls[i]); u = Use(map.use[i]); seen = a != 255;
+                }
+                if (seen && is_free(c, u)) continue;
+                Square q = cell_of(c, u, seen);
+                const double mx = map.x0 + ix * res, my = map.y0 + iy * res;
+                q.x = rel.x + mc * mx - ms * my; q.y = rel.y + ms * mx + mc * my; q.h = res / 2; q.c = mc; q.s = ms;
+                if (seen && c == Cls::person && tracked(q.x, q.y, set_to_map - a * 0.05)) continue;
+                f(q);
+            }
+    };
+
+    // ---- what the near-field sensors say
+    const auto each_near = [&](auto&& f) {
+        for (uint32_t i = 0; i < nears.n; ++i) {
+            const Near& r = nears.r[i];
+            const double old = age(r.t_ns);
+            const bool placed = sane(r.x) && sane(r.y) && sane(r.yaw) && r.half_fov >= 0 && r.half_fov <= float(kPi);
+            const bool silent = !r.ok || !placed || !(old <= num::pose_age_max) || !(r.range >= 0) || !sane(r.range) || !sane(r.drop);
+            // where the sensor was when it looked, seen from the pose: at the speed measured
+            const double dt = silent ? 0 : pose_age - old, turn = pose.w * dt;
+            const Pose2 then{pose.v * dt * std::cos(turn / 2), pose.v * dt * std::sin(turn / 2), turn};
+            const Pose2 at = compose(then, placed ? Pose2{r.x, r.y, r.yaw} : Pose2{});
+            const double fov = placed ? r.half_fov : kPi;                // it does not even know where it sits: nothing is seen
+            const auto arc = [&](double range, double h, Group g, Reason why, bool road) {
+                const int n = 1 + int(std::ceil(2 * fov * range / (2 * h)));
+                for (int k = 0; k < n; ++k) {
+                    const double a = at.heading + (n == 1 ? 0.0 : -fov + 2 * fov * k / (n - 1));
+                    f(Square{at.x + range * std::cos(a), at.y + range * std::sin(a), h, std::cos(a), std::sin(a), g, why, road});
+                }
+            };
+            if (silent) { for (double d = 0.03; d < 3.6; d += 0.06) arc(d, 0.03, kSector, Reason::unknown_ground, false); continue; }
+            if (r.kind == NearKind::thing && r.range > 0) arc(r.range, 0.02, kThing, Reason::thing, false);
+            if (r.kind == NearKind::edge && r.range > 0 && !(std::fabs(r.drop) <= num::step_self)) arc(r.range, 0.02, kGround, Reason::step, true);
+            if (r.kind == NearKind::touch && r.range > 0) f(Square{at.x, at.y, 0.01, std::cos(at.heading), std::sin(at.heading), kThing, Reason::thing, false});
+        }
+    };
+
+    each_cell([&](const Square& q) { l.make_room(l.full, q); });
+    each_near([&](const Square& q) { l.make_room(l.full, q); });
+    const auto test = [&](const Square& q) { l.against(l.full, l.rect(q.g), q); };
+    each_cell(test); each_near(test);
+
+    // ---- the people. Somebody who would come so near to a chair that stands here, and sooner, is not met by driving.
+    for (uint32_t i = 0; i < tracks.n; ++i) {
+        const Person& p = people[i];
+        const double t0 = set_age - pose_age;                            // the roll's clock starts at the pose
+        const Roll& r = l.full; const At& stand = r.p[r.now];
+        const int last = std::min(r.n - 1, l.hit.k);
+        for (int k = r.now; k <= last;) {
+            const double t = std::max(r.p[k].t, -t0), gap = to_person(r.p[k], p, t, t0, s_);
+            const double half = k + 1 < r.n ? (r.p[k + 1].way - r.p[k].way) / 2 : 0;
+            if (gap <= half) {
+                const double here = to_person(stand, p, t, t0, s_);
+                // already inside the box now: no nearer than a share of what is left of the margin
+                const double give = gap > -kMargin ? std::max(0.0, (1 - s_.keep) * (here + kMargin)) : 0.0;
+                if (gap < here - (here <= half ? give + 1e-4 : 0.0)) {
+                    if (k < l.hit.k) l.hit = {k, p.why, p.x + p.vx * std::max(0.0, pose_age + t0), p.y + p.vy * std::max(0.0, pose_age + t0)};
+                    break;
+                }
+                ++k; continue;
+            }
+            const double closing = p.speed + s_.sure_speed * p.sv, room = gap - kStep / 2;
+            int j = k + 1;
+            while (j <= last && r.p[j].way - r.p[k].way + closing * (r.p[j].t - r.p[k].t) < room) ++j;
+            k = j;
+        }
+    }
+
+    // ---- and should it brake with only a share of what is assumed, the hull still stays off the road
+    if (l.hit.k == std::numeric_limits<int>::max()) {
+        const auto weak = [&](const Square& q) { if (q.road) l.against(l.weak, kHull, q); };
+        each_cell(weak); each_near(weak);
+    }
+
+    if (l.hit.k == std::numeric_limits<int>::max()) { out.result = CheckResult::passed; out.reason = Reason::none; return out; }
+    const At& a = l.full.p[l.full.now];
+    const double dx = l.hit.x - a.x, dy = l.hit.y - a.y;
+    out.reason = l.hit.why; out.x = float(a.c * dx + a.s * dy); out.y = float(-a.s * dx + a.c * dy);
+    return out;
+}
+
+}  // namespace guard
