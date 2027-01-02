@@ -16,7 +16,7 @@ struct CheckSettings {                     // only this program needs them; all 
     float weak = 0.5f;                     // with this share of decel_sure the hull itself still stays off road, kerb and drop
     float sure_place = 2.0f;               // sigmas of a person's place the hull stays clear of ...
     float sure_speed = 1.0f;               // ... and of the speed, times the time. They may stop, too: that is not in here
-    float keep = 0.9f;                     // what is nearer than the box already may come this share of its distance near, no more
+    float keep = 0.8f;                     // what is nearer than the box already may come this share of its distance near, no more
 };
 
 class LastCheck {

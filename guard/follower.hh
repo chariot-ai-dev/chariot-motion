@@ -11,8 +11,8 @@ namespace guard {
 struct FollowSettings {
     float period = 0.02f;                  // s, when step() is called for the first time; afterwards it is measured
     float k_along = 1.0f;                  // 1/s: how fast a place behind or ahead of the plan is made up
-    float k_across = 6.0f;                 // 1/m2: turn per metre beside the way
-    float k_heading = 3.0f;                // 1/m: turn per rad off its direction
+    float k_across = 4.0f;                 // 1/m2: turn per metre beside the way
+    float k_heading = 4.0f;                // 1/m: turn per rad off its direction
     float near = 0.01f;                    // m: so near to the end of the way it stands
 };
 

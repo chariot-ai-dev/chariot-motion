@@ -159,11 +159,12 @@ struct A {
     Arbiter a; uint64_t now = 1000; std::vector<MavAct> sent;
     uint32_t rmode = mav::MANUAL; bool armed = false, ekf = true;
     Link link = Link::UP; Drive drive = Drive::IDLE; bool health = true;
+    mav::Brake brake = mav::Brake::UNKNOWN;
     bool obey = true;                 // the connector + autopilot do what is asked
     void run(uint64_t ms) {
         for (uint64_t end = now + ms; now < end; now += 20) {
             if (health && now % 500 < 20) a.on_health(link, drive, now);
-            a.on_state(rmode, armed, ekf, now);
+            a.on_state(rmode, armed, ekf, now, brake);
             a.tick(now);
             MavAct x;
             while (a.next_action(&x)) {
@@ -174,7 +175,7 @@ struct A {
                     case MavAct::ARM: armed = true; break;
                     case MavAct::DISARM: armed = false; break;
                     case MavAct::ENGAGE: rmode = mav::GUIDED; drive = Drive::ACTIVE; break;
-                    case MavAct::DISENGAGE: rmode = mav::HOLD; drive = Drive::IDLE; break;
+                    case MavAct::DISENGAGE: if (drive != Drive::YIELDED) { rmode = mav::HOLD; drive = Drive::IDLE; } break;
                     case MavAct::ESTOP: rmode = mav::HOLD; armed = false; drive = Drive::ESTOP; break;
                     case MavAct::RELEASE: drive = Drive::IDLE; break;
                 }
@@ -329,6 +330,66 @@ TEST(arbiter_never_takes_the_operators_mode) {
 TEST(arbiter_connector_estop_event_latches) {
     A x; x.auto_mode(); x.a.on_event(Ev::ESTOP, x.now);
     CHECK(x.a.mode() == Mode::ESTOP); CHECK(!x.a.forward());
+}
+
+// ---- the controller's parking brake, and the stops it explains -------------------------------------------------------------
+TEST(arbiter_a_lost_condition_is_an_explained_stop) {
+    // CONDITION_LOST (the EKF or a failsafe): the connector asks for HOLD and says so. Nobody has to release an e-stop.
+    A x; x.auto_mode();
+    x.drive = Drive::IDLE; x.rmode = mav::HOLD; x.a.on_event(Ev::CONDITION_LOST, x.now); x.run(1500);
+    CHECK(x.a.mode() == Mode::MANUAL); CHECK(!x.a.forward()); CHECK_EQ(x.count(MavAct::ESTOP), 0);
+    CHECK(x.a.reason() == "position lost or failsafe");
+}
+
+TEST(arbiter_the_parking_brake_is_not_an_estop) {
+    // it stood; the controller closed its brake and went to HOLD: RELEASE_NEEDED
+    A x; x.auto_mode();
+    x.drive = Drive::IDLE; x.rmode = mav::HOLD; x.a.on_event(Ev::RELEASE_NEEDED, x.now); x.run(1500);
+    CHECK(x.a.mode() == Mode::MANUAL); CHECK(!x.a.forward()); CHECK_EQ(x.count(MavAct::ESTOP), 0); CHECK(x.armed);
+    CHECK(x.a.reason() == "parking brake: release it, then engage");
+}
+
+TEST(arbiter_knows_the_brake_when_its_event_got_lost) {
+    {   A x; x.auto_mode(); x.brake = mav::Brake::SET; x.drive = Drive::IDLE; x.rmode = mav::HOLD; x.run(1500);       // the state still says it
+        CHECK(x.a.mode() == Mode::MANUAL); CHECK_EQ(x.count(MavAct::ESTOP), 0); }
+    for (Drive d : {Drive::IDLE, Drive::YIELDED}) {                     // ... or both are lost, and it had stood for 5 s
+        A x; x.auto_mode(); x.a.on_command(0, 0, x.now); x.run(uint64_t(1000 * chair::num::stand_to_brake));
+        x.drive = d; x.rmode = mav::HOLD; x.run(1500);
+        CHECK(x.a.mode() == Mode::MANUAL); CHECK(x.a.reason().find("parking brake") == 0); CHECK_EQ(x.count(MavAct::ESTOP), 0);
+    }
+    {   A x; x.auto_mode(); x.a.on_command(0, 0, x.now); x.run(5000); x.a.on_command(0.3f, 0, x.now);                // it drove again: unexplained
+        x.drive = Drive::IDLE; x.rmode = mav::HOLD; x.run(1500); CHECK(x.a.mode() == Mode::ESTOP); }
+}
+
+TEST(arbiter_the_brakes_hold_is_not_the_operators_hand) {
+    {   A x; x.auto_mode(); x.rmode = mav::HOLD; x.drive = Drive::YIELDED; x.a.on_event(Ev::YIELD_MODE, x.now); x.run(200);      // the mode came first
+        CHECK(x.a.mode() == Mode::OVERRIDE); x.brake = mav::Brake::SET; x.a.on_event(Ev::RELEASE_NEEDED, x.now); x.run(200);
+        CHECK(x.a.mode() == Mode::MANUAL); CHECK(x.a.reason().find("parking brake") == 0); }
+    {   A x; x.auto_mode(); x.rmode = mav::MANUAL; x.drive = Drive::YIELDED; x.a.on_event(Ev::YIELD_MODE, x.now); x.run(200);    // a person's, and the brake later
+        x.brake = mav::Brake::SET; x.a.on_event(Ev::RELEASE_NEEDED, x.now); x.run(200); CHECK(x.a.mode() == Mode::OVERRIDE); }
+}
+
+TEST(arbiter_only_a_person_ends_the_brake) {
+    A x; x.auto_mode(); x.brake = mav::Brake::SET; x.drive = Drive::YIELDED; x.rmode = mav::HOLD; x.a.on_event(Ev::RELEASE_NEEDED, x.now);
+    x.run(600); const size_t n = x.sent.size(); x.run(8000);
+    CHECK_EQ(x.sent.size(), n);                                           // nothing is asked of the controller, whatever the time
+    x.brake = mav::Brake::RELEASED; x.run(3000);
+    CHECK(x.a.mode() == Mode::MANUAL); CHECK(!x.a.forward()); CHECK_EQ(x.sent.size(), n);              // released is not engaged
+    CHECK(x.a.request(Req::ENGAGE, x.now).empty()); x.run(1500);
+    CHECK(x.a.mode() == Mode::AUTO); CHECK(x.sent[n] == MavAct::RELEASE);                                // the connector's yield first
+}
+
+TEST(arbiter_an_engage_against_the_brake_says_so) {
+    A x; x.armed = true; x.rmode = mav::HOLD; x.brake = mav::Brake::SET; x.obey = false; x.run(600);
+    CHECK(x.a.request(Req::ENGAGE, x.now).empty()); x.run(100); CHECK(x.sent.back() == MavAct::ENGAGE);
+    x.a.on_event(Ev::ENGAGE_FAILED, x.now); x.a.on_event(Ev::RELEASE_NEEDED, x.now); x.run(200);
+    CHECK(x.a.mode() == Mode::MANUAL); CHECK(x.a.reason() == "parking brake: release it, then engage"); CHECK_EQ(x.count(MavAct::ESTOP), 0);
+}
+
+TEST(arbiter_an_estop_stays_one_whatever_the_brake_does) {
+    A x; x.auto_mode(); x.brake = mav::Brake::SET; x.a.request(Req::ESTOP, x.now); x.a.on_event(Ev::RELEASE_NEEDED, x.now); x.run(500);
+    CHECK(x.a.mode() == Mode::ESTOP);
+    A y; y.auto_mode(); y.a.on_event(Ev::RELEASE_NEEDED, y.now); y.a.on_event(Ev::LINK_STALE, y.now); CHECK(y.a.mode() == Mode::MANUAL);
 }
 
 CHECK_MAIN()

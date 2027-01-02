@@ -12,6 +12,7 @@ namespace num = chair::num;
 
 constexpr double kStep = 0.008;            // m: no point of the outline moves farther between two poses
 constexpr int kPoses = 1400;
+constexpr double kEven = 0.001;             // m that rolling in steps may be off
 constexpr double kTouch = 0.002;            // m: nearer than this to the hull counts as at it
 constexpr double kReach = 1.0512;          // m: the box's farthest corner from the axle's middle, hypot(box_front, box_side)
 constexpr double kSoon = 20e6;             // ns a stamp may lie ahead of now: the clocks' mapping, never more
@@ -105,10 +106,10 @@ struct Look {
         for (int k = r.now; k <= last;) {
             const double gap = apart(r.p[k], b, q.x, q.y, q.h, q.c, q.s) - least;
             const double half = k + 1 < r.n ? (r.p[k + 1].way - r.p[k].way) / 2 : 0;
-            bool touch = gap <= 0;
+            bool touch = gap <= (under ? 0.0 : kEven);
             if (!touch && !under && gap <= half)                         // between this pose and the next?
                 for (int i = 1; i < 8 && !touch; ++i)
-                    touch = apart(between(r.p[k], r.p[k + 1], i / 8.0), b, q.x, q.y, q.h, q.c, q.s) <= half / 8;
+                    touch = apart(between(r.p[k], r.p[k + 1], i / 8.0), b, q.x, q.y, q.h, q.c, q.s) <= half / 8 + kEven;
             if (touch) {
                 if (k < hit.k) hit = {k, q.why, q.x, q.y};
                 return;
@@ -151,14 +152,16 @@ Square cell_of(Cls c, Use u, bool seen) {
 
 struct Person { double x, y, vx, vy, pxx, pxy, pyy, sv, r, speed; Reason why; };
 
-// Metres from the box at `a` to where the person may be t seconds from now, t0 after the set's time: anywhere from here
-// straight on, for they may stop, and that widened by what is not known of place and speed.
-double to_person(const At& a, const Person& p, double t, double t0, const CheckSettings& set) {
+// Metres from the outline at `a` to where the person may be t seconds after the pose, t0 more after the set's time:
+// anywhere from there straight on, for they may stop, and that wider by what is not known of place and speed. The box is
+// wider than the hull, so it gives its margin to that: it reaches where they are, the hull where they may well be.
+double to_person(const At& a, const Rect& r, const Person& p, double t, double t0, const CheckSettings& set) {
+    const double give = &r == &kBox ? kMargin : 0.0;
     const auto in = [&](double x, double y, double& bx, double& by) {
         const double dx = x - a.x, dy = y - a.y;
-        bx = a.c * dx + a.s * dy - (kBox.front - kBox.rear) / 2; by = -a.s * dx + a.c * dy;
+        bx = a.c * dx + a.s * dy - (r.front - r.rear) / 2; by = -a.s * dx + a.c * dy;
     };
-    constexpr double hx = (kBox.front + kBox.rear) / 2, hy = kBox.left;
+    const double hx = (r.front + r.rear) / 2, hy = r.left;
     double ax, ay, bx, by;
     in(p.x, p.y, ax, ay); in(p.x + p.vx * (t + t0), p.y + p.vy * (t + t0), bx, by);
     double best = 1e18, nx = 1, ny = 0;
@@ -194,7 +197,7 @@ double to_person(const At& a, const Person& p, double t, double t0, const CheckS
     const double wx = a.c * nx - a.s * ny, wy = a.s * nx + a.c * ny;
     const double place = set.sure_place * std::sqrt(std::max(0.0, wx * wx * p.pxx + 2 * wx * wy * p.pxy + wy * wy * p.pyy));
     const double more = std::hypot(place, set.sure_speed * p.sv * (t + t0));
-    return d - p.r - std::max(0.0, more - kMargin);                      // the box reaches them, or the hull where they may well be
+    return d - p.r - std::max(0.0, more - give);
 }
 
 bool sane(double v) { return std::isfinite(v); }
@@ -366,15 +369,24 @@ chair::Check LastCheck::look(uint64_t now_ns, const PoseAt& pose, const MapView&
         const double t0 = set_age - pose_age;                            // the roll's clock starts at the pose
         const Roll& r = l.full; const At& stand = r.p[r.now];
         const int last = std::min(r.n - 1, l.hit.k);
+        // Inside the box already: then it is the hull that counts, and it comes no nearer than a share of what is left. A
+        // place that may be under the hull already it does not go deeper into.
+        const double t_now = std::max(stand.t, -t0);
+        const bool close = to_person(stand, kBox, p, t_now, t0, s_) <= 0;
+        const double left = close ? to_person(stand, kHull, p, t_now, t0, s_) : 0.0;
+        const Rect& body = close ? kHull : kBox;
+        const double least = left > 0 ? s_.keep * left : 0.0;
         for (int k = r.now; k <= last;) {
-            const double t = std::max(r.p[k].t, -t0), gap = to_person(r.p[k], p, t, t0, s_);
-            const double half = k + 1 < r.n ? (r.p[k + 1].way - r.p[k].way) / 2 : 0;
-            if (gap <= half) {
-                const double here = to_person(stand, p, t, t0, s_);
-                // already inside the box now: no nearer than a share of what is left of the margin
-                const double give = gap > -kMargin ? std::max(0.0, (1 - s_.keep) * (here + kMargin)) : 0.0;
-                if (gap < here - (here <= half ? give + 1e-4 : 0.0)) {
-                    if (k < l.hit.k) l.hit = {k, p.why, p.x + p.vx * std::max(0.0, pose_age + t0), p.y + p.vy * std::max(0.0, pose_age + t0)};
+            const double t = std::max(r.p[k].t, -t0), gap = to_person(r.p[k], body, p, t, t0, s_) - least;
+            const double half = (k + 1 < r.n ? (r.p[k + 1].way - r.p[k].way) / 2 : 0) + kEven;
+            if (gap <= (close ? 0.0 : half)) {
+                bool nearer = gap + least < to_person(stand, body, p, t, t0, s_) - 1e-4;
+                if (!nearer && !close) {                                 // both boxes have them: then by the hull
+                    const double mine = to_person(r.p[k], kHull, p, t, t0, s_);
+                    nearer = mine <= half && mine < to_person(stand, kHull, p, t, t0, s_) - 1e-4;
+                }
+                if (nearer) {
+                    if (k < l.hit.k) l.hit = {k, p.why, p.x + p.vx * std::max(0.0, set_age), p.y + p.vy * std::max(0.0, set_age)};
                     break;
                 }
                 ++k; continue;

@@ -12,6 +12,7 @@
 #include <deque>
 #include <string>
 
+#include "chair/numbers.hh"
 #include "wc/mav_names.hh"
 #include "nina_control/nina_control.hh"
 
@@ -148,7 +149,7 @@ struct WcControlParams {
     double lookahead_time = 0.8;   // s
     double max_steer = 1.2;        // rad
     double steer_rate = 3.0;       // rad/s
-    double v_max = 1.5;            // m/s
+    double v_max = chair::num::speed_max;  // m/s
     double comfort_decel = 0.5;    // m/s^2
     double stale_soft = 0.3;       // s
     double stale_hard = 1.0;       // s
@@ -214,7 +215,9 @@ private:
 // ---------------------------------------------------------------------------------------------------
 // Arbiter: who drives. The gate forwards the controller's command to the connector only in AUTO.
 // It turns operator requests into the connector's requests (MavCtlIf) in order, and the connector's
-// events into mode changes (LINK_STALE -> e-stop, YIELD_* -> override).
+// events into mode changes (LINK_STALE -> e-stop, YIELD_* -> override, the parking brake -> manual).
+// The parking brake: the controller closes it when the chair has stood for a while, and only a person releases it. That
+// ends AUTO like any explained stop. It is no e-stop, nothing here tries to open it, and nobody is engaged by its release.
 enum class Mode : uint8_t { MANUAL, ENGAGING, AUTO, OVERRIDE, ESTOP };
 inline const char* to_string(Mode m) {
     switch (m) { case Mode::MANUAL: return "MANUAL"; case Mode::ENGAGING: return "ENGAGING";
@@ -230,6 +233,8 @@ struct ArbiterParams {
     uint64_t arm_timeout_ms = 30000;     // ArduPilot's pre-arm checks may need time
     uint64_t arm_retry_ms = 2000;
     uint64_t drive_lost_ms = 400;        // AUTO but the connector is not driving
+    uint64_t stand_ms = uint64_t(1000 * chair::num::stand_to_brake) - 500;  // stood so long: a stop then is the brake's
+    uint64_t brake_near_ms = 3000;       // its text and the change of mode come within this, in any order
 };
 
 class Arbiter {
@@ -270,7 +275,8 @@ public:
                 if (mode_ == Mode::OVERRIDE && rover_mode_ != mav::HOLD) return "operator has the chair: hand back in HOLD";
                 if (armed_ && rover_mode_ != mav::HOLD) return "armed outside HOLD: the operator's";
                 acts_.clear();
-                if (mode_ == Mode::OVERRIDE) acts_.push_back(MavAct::RELEASE);
+                // the connector keeps a yield until it is released; after the brake it may be one without our OVERRIDE
+                if (mode_ == Mode::OVERRIDE || drive_ == mav::Drive::YIELDED) acts_.push_back(MavAct::RELEASE);
                 set(Mode::ENGAGING, "engage requested");
                 phase_ = Phase::START; phase_ms_ = now; engage_ms_ = now; last_arm_ms_ = 0;
                 return "";
@@ -282,8 +288,17 @@ public:
     void on_health(mav::Link link, mav::Drive drive, uint64_t now) {
         link_ = link; drive_ = drive; health_ms_ = now; have_health_ = true;
     }
-    void on_state(uint32_t rover_mode, bool armed, bool ekf_ok, uint64_t) {
+    void on_state(uint32_t rover_mode, bool armed, bool ekf_ok, uint64_t now, mav::Brake brake = mav::Brake::UNKNOWN) {
         rover_mode_ = rover_mode; armed_ = armed; ekf_ok_ = ekf_ok;
+        const bool closed = brake == mav::Brake::SET && brake_ != mav::Brake::SET;
+        brake_ = brake;
+        if (closed) brake_closed(now);                       // its event can get lost; that it is SET stays in the state
+    }
+    mav::Brake brake() const { return brake_; }
+    // What the gate forwards: since when the chair is told to stand.
+    void on_command(float v, float omega, uint64_t now) {
+        if (v != 0 || omega != 0) stand_ms_ = 0;
+        else if (stand_ms_ == 0) stand_ms_ = now;
     }
     void on_event(mav::Ev e, uint64_t now) {
         using mav::Ev;
@@ -292,12 +307,19 @@ public:
             case Ev::LINK_STALE: case Ev::LINK_DOWN:
                 if (ours) enter_estop("autopilot silent", now);
                 break;
-            case Ev::YIELD_MODE: if (ours) yield("operator changed the mode"); break;
+            case Ev::YIELD_MODE:
+                // the brake puts the controller into HOLD, and that looks like somebody's hand
+                if (ours && rover_mode_ == mav::HOLD && stood(now)) braked();
+                else if (ours) { yield("operator changed the mode"); yield_mode_ms_ = now; }
+                break;
+            case Ev::RELEASE_NEEDED: brake_closed(now); break;
+            case Ev::CONDITION_LOST: if (ours) { acts_.clear(); set(Mode::MANUAL, "position lost or failsafe"); } break;
             case Ev::YIELD_DISARMED: if (ours) yield("disarmed by someone else"); break;
             case Ev::YIELD_STICKS: if (ours) yield("operator sticks"); break;
             case Ev::CMD_HOLD: if (mode_ == Mode::AUTO) { acts_.clear(); set(Mode::MANUAL, "command lost"); } break;
             case Ev::ESTOP: if (mode_ != Mode::ESTOP) { acts_.clear(); set(Mode::ESTOP, "connector e-stop"); } break;
-            case Ev::ENGAGE_FAILED: if (mode_ == Mode::ENGAGING) { acts_.clear(); set(Mode::MANUAL, "GUIDED refused"); } break;
+            case Ev::ENGAGE_FAILED: if (mode_ == Mode::ENGAGING) {
+                    acts_.clear(); set(Mode::MANUAL, brake_ == mav::Brake::SET ? kBraked : "GUIDED refused"); } break;
             case Ev::DATA_STALE: if (ours) { acts_.clear(); set(Mode::MANUAL, "autopilot data stale"); } break;
             default: break;
         }
@@ -337,7 +359,8 @@ public:
             else if (not_driving_ms_ == 0) not_driving_ms_ = now;
             else if (now - not_driving_ms_ > p_.drive_lost_ms) {
                 // the explained stops arrive as events (CMD_HOLD, DATA_STALE, YIELD_*); this one is not
-                if (drive_ == Drive::YIELDED) yield("connector yielded");
+                if (drive_ != Drive::ESTOP && (brake_ == mav::Brake::SET || (rover_mode_ == mav::HOLD && stood(now)))) braked();
+                else if (drive_ == Drive::YIELDED) yield("connector yielded");
                 else if (drive_ == Drive::ESTOP) set(Mode::ESTOP, "connector e-stop");
                 else enter_estop("connector stopped driving unexplained", now);
             }
@@ -361,7 +384,7 @@ public:
                 else if (last_arm_ms_ == 0 || now - last_arm_ms_ >= p_.arm_retry_ms) { last_arm_ms_ = now; acts_.push_back(MavAct::ARM); }
                 break;
             case Phase::ENGAGE:
-                if (drive_ == Drive::ACTIVE || drive_ == Drive::ZEROING) { not_driving_ms_ = 0; set(Mode::AUTO, "engaged"); }
+                if (drive_ == Drive::ACTIVE || drive_ == Drive::ZEROING) { not_driving_ms_ = stand_ms_ = 0; set(Mode::AUTO, "engaged"); }
                 else if (now - phase_ms_ > p_.step_timeout_ms) fail("GUIDED not reached", now);
                 break;
         }
@@ -376,21 +399,37 @@ private:
         // leave the chair standing: HOLD, our claim dropped; it stays armed or not as it is
         acts_.clear(); acts_.push_back(MavAct::DISENGAGE); set(Mode::MANUAL, why);
     }
-    void yield(const std::string& why) { acts_.clear(); set(Mode::OVERRIDE, why); }
+    // It stands because it was told to, for as long as it takes the controller to close the brake.
+    bool stood(uint64_t now) const { return mode_ == Mode::AUTO && stand_ms_ && now - stand_ms_ >= p_.stand_ms; }
+    void braked() {
+        acts_.clear();
+        // should the connector still drive, it must not go on sending; otherwise this changes nothing
+        if (drive_ == mav::Drive::ACTIVE || drive_ == mav::Drive::ZEROING || drive_ == mav::Drive::ENGAGING) acts_.push_back(MavAct::DISENGAGE);
+        set(Mode::MANUAL, kBraked);
+    }
+    void brake_closed(uint64_t now) {
+        if (mode_ == Mode::AUTO || mode_ == Mode::ENGAGING) braked();
+        // the change to HOLD came first and was taken for a person's
+        else if (mode_ == Mode::OVERRIDE && rover_mode_ == mav::HOLD && yield_mode_ms_ && now - yield_mode_ms_ <= p_.brake_near_ms) braked();
+    }
+    void yield(const std::string& why) { yield_mode_ms_ = 0; acts_.clear(); set(Mode::OVERRIDE, why); }
     void enter_estop(const std::string& why, uint64_t now) {
         acts_.clear(); acts_.push_back(MavAct::ESTOP); estop_sent_ms_ = now;
         set(Mode::ESTOP, why);
     }
 
+    static constexpr const char* kBraked = "parking brake: release it, then engage";
     ArbiterParams p_;
     Mode mode_ = Mode::MANUAL;
     std::string reason_ = "boot", last_refuse_;
     std::deque<MavAct> acts_;
     Phase phase_ = Phase::START;
     uint64_t phase_ms_ = 0, engage_ms_ = 0, last_arm_ms_ = 0, health_ms_ = 0, not_driving_ms_ = 0, estop_sent_ms_ = 0;
+    uint64_t stand_ms_ = 0, yield_mode_ms_ = 0;
     bool have_health_ = false, armed_ = false, ekf_ok_ = false;
     mav::Link link_ = mav::Link::DOWN;
     mav::Drive drive_ = mav::Drive::IDLE;
+    mav::Brake brake_ = mav::Brake::UNKNOWN;
     uint32_t rover_mode_ = mav::INITIALISING;
 };
 
