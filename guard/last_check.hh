@@ -11,23 +11,19 @@
 
 namespace guard {
 
-// The chair as it is, for parking: its outline and a little more, and the casters, which stick out of it when they swing. A
-// proposal, off unless CheckSettings::tight_parking is set: the owner's driving box holds everywhere else, and for people always.
-struct ParkShape {
-    double more = 0.05;                    // m round all of it. Never beyond the driving box
-    double caster_x = 0.630, caster_y = 0.280;   // measured: the swivels, from the rear axle's middle
-    double caster_reach = 0.162;           // measured trail and maker's wheel: how far a wheel gets from its swivel, any way round
-};
-
 struct CheckSettings {                     // only this program needs them; all others are chair/numbers.hh
+    float late = 0.02f;                    // s from here to where brake_delay begins: one step of the caller
     float hold = 0.02f;                    // s a command stays before the next check can stop it: the caller's period
     float weak = 0.5f;                     // with this share of decel_sure the hull itself still stays off road, kerb and drop
-    float sure_place = 2.0f;               // sigmas of a person's place the hull stays clear of ...
+    float sure_place = 2.0f;               // the box, and person_stop behind it, stays off where a person may be by so many sigmas of the place ...
     float sure_speed = 1.0f;               // ... and of the speed, times the time. They may stop, too: that is not in here
     float keep = 0.8f;                     // a thing nearer than the box already may come down to this share of the distance it had,
                                            // once: a tail that swings when the chair turns away. A person may not
-    bool tight_parking = false;            // ParkShape for who says it parks, as long as it creeps
-    ParkShape park;
+    float clear = 0.1f;                    // from somebody nearer than person_stop it gets away by at least this share of its way
+    float tail = 0.15f;                    // s: the last of a stop is softer: no more than speed / tail, so it rolls a little farther
+    // Who says that it parks, and creeps: the outline and the casters' circles with park_room round them, cut to the driving box,
+    // instead of that box. People keep the box. Off: the owner has not seen it yet.
+    bool tight_parking = false;
 };
 
 class LastCheck {
@@ -43,6 +39,8 @@ public:
     chair::Check look(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Nears&,
                       float v, float w, bool parks = false) const;
     void sent(uint64_t now_ns, float v, float w);
+    // The last look found somebody nearer than person_stop.
+    bool somebody_near() const { return near_; }
     // How fast it will be when a command of now takes effect: from the pose on, with what was sent since. A pose that is
     // too old or nonsense: 0, 0.
     struct Speed { float v = 0, w = 0; };
@@ -57,6 +55,7 @@ private:
     // than the box wants. Not by person: they move.
     struct Room { std::array<float, 12> m{}; };
     mutable Room now_;
+    mutable bool near_ = false;
     Room most_;
     std::array<Sent, 64> sent_{};          // ring; 64 x 20 ms is far more than pose_age_max + brake_delay
     uint32_t n_sent_ = 0;

@@ -28,7 +28,7 @@ TEST(nothing_passes_that_the_reference_refuses) {
         for (int i = 0; i < people; ++i) in >> t.t[size_t(i)].x >> t.t[size_t(i)].y >> t.t[size_t(i)].vx >> t.t[size_t(i)].vy >> t.t[size_t(i)].radius;
         CHECK(bool(in));
         chair::PoseAt p; p.t_ns = now; p.epoch = 1; p.v = float(v); p.w = float(w);
-        guard::LastCheck c; c.sent(now - 99'000'000ull, float(bv), float(bw));
+        guard::LastCheck c; c.sent(now - 119'000'000ull, float(bv), float(bw));
         const auto said = c.look(now, p, m.view, t, chair::Nears{}, float(av), float(aw));
         const bool pass = said.result == chair::CheckResult::passed;
         ++n;

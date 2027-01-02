@@ -20,7 +20,7 @@ r = random.Random(int(sys.argv[3]) if len(sys.argv) > 3 else 1)
 sys.path.insert(0, str(Path(sys.argv[1]) / "behaviour"))
 from world import guard, shapes, swept  # noqa: E402
 
-SURE, TURN, DELAY, HOLD, DT = 1.0, 1.5, 0.1, 0.02, 0.01
+SURE, TURN, DELAY, HOLD, DT = 1.0, 1.5, 0.12, 0.02, 0.01                                        # DELAY: and the step of who decides
 BOX, HULL, MARGIN = (0.95, 0.25, 0.45), (0.848, 0.159, 0.32), 0.091
 RES, FIRST, SIZE = 0.10, -7.95, 160
 

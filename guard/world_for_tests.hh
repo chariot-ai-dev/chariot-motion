@@ -95,24 +95,27 @@ struct Map {
     }
 };
 
+constexpr double kLate = num::brake_delay + 0.02;                        // and the step of who decides
 struct Step { double t; Pose2 p; double v, w; };
 // The chair as it is assumed to be: a command takes effect brake_delay after it left, speed and turn change at their rates.
 // How it turns while it brakes is not known. turn: rad/s2 at which the turn changes; stays: how much of it goes by the wheels
 // instead, each of which changes its speed by decel_sure: braking from a bend they keep the turn until the inner one stands.
-struct Turns { double turn = num::turn_accel_max, stays = 0; };
+// tail: s; the last of a stop goes no faster than speed / tail.
+struct Turns { double turn = num::turn_accel_max, stays = 0, tail = 0; };
 inline std::vector<Step> drive(const Scene& s, double v, double w, double hold, double share, Turns how = {}, double dt = 0.001) {
     std::vector<Step> out; Pose2 p = s.chair; double sv = s.v, sw = s.w;
     const auto go = [&](double a, double b, double up, double down) {
         double most = (std::fabs(b) < std::fabs(a) || a * b < 0 ? down : up) * dt;
         if (a * b < 0) b = 0;
+        if (how.tail > 0 && std::fabs(b) < std::fabs(a) && std::fabs(a - b) > 0.005) most = std::min(most, std::fabs(a - b) * dt / how.tail);
         return std::fabs(b - a) <= most ? b : a + (b > a ? most : -most);
     };
     for (double t = 0; t < 12; t += dt) {
         out.push_back({t, p, sv, sw});
         double gv = s.v, gw = s.w;
-        for (const Sent& c : s.before) if (c.t + num::brake_delay <= t + 1e-9) { gv = c.v; gw = c.w; }
-        if (t + 1e-9 >= num::brake_delay) { gv = v; gw = w; }
-        if (t + 1e-9 >= num::brake_delay + hold) { gv = gw = 0; if (sv == 0 && sw == 0) break; }
+        for (const Sent& c : s.before) if (c.t + kLate <= t + 1e-9) { gv = c.v; gw = c.w; }
+        if (t + 1e-9 >= kLate) { gv = v; gw = w; }
+        if (t + 1e-9 >= kLate + hold) { gv = gw = 0; if (sv == 0 && sw == 0) break; }
         double nv = go(sv, gv, num::decel_sure, num::decel_sure * share), nw = go(sw, gw, how.turn, how.turn * share);
         if (how.stays > 0) {
             const double e = num::track / 2, l = go(sv - e * sw, gv - e * gw, num::decel_sure, num::decel_sure * share), r = go(sv + e * sw, gv + e * gw, num::decel_sure, num::decel_sure * share);
@@ -137,22 +140,22 @@ inline bool touches(const std::vector<Step>& way, const Body& b, const std::vect
     }
     return false;
 }
-// ... or a person who goes straight on or stops anywhere, whom a chair that stands where it is now would not have met then?
-inline bool meets(const std::vector<Step>& way, const Body& b, const std::vector<Track>& people) {
+// ... or a person who goes straight on or stops anywhere, at a place a chair that stands where it is now would leave free?
+// unsure: he is as much wider as his place and speed are not known.
+inline bool meets(const std::vector<Step>& way, const Body& b, const std::vector<Track>& people, bool unsure = false) {
     for (const auto& m : people) {
-        bool here = false; double until = 0;
+        double until = 0;
         const double speed = std::hypot(m.vx, m.vy);
-        const auto at = [&](const Pose2& p, double t) {
-            const int n = 1 + int(speed * t / 0.01);
-            for (int i = 0; i <= n; ++i) if (to_disc(p, b, m.x + double(m.vx) * t * i / n, m.y + double(m.vy) * t * i / n) <= double(m.radius)) return true;
-            return false;
-        };
         for (const Step& s : way) {
+            const double r = double(m.radius) + (unsure ? std::hypot(2 * std::sqrt(double(m.p_xx)), double(m.sigma_v) * s.t) : 0.0);
             if (s.t < until - 1e-9 && &s != &way.back()) continue;
             until = s.t + 0.01;
-            if (!here) here = at(way.front().p, s.t);
-            if (here) break;
-            if (at(s.p, s.t)) return true;
+            const int n = 1 + int(speed * s.t / 0.01);
+            for (int i = 0; i <= n; ++i) {
+                const double x = m.x + double(m.vx) * s.t * i / n, y = m.y + double(m.vy) * s.t * i / n;
+                if (to_disc(s.p, b, x, y) <= r && to_disc(way.front().p, b, x, y) > r) return true;
+                if (to_disc(way.front().p, kHullB, x, y) <= 0) break;             // through a standing chair nobody walks
+            }
         }
     }
     return false;

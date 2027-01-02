@@ -37,7 +37,7 @@ Track person(double x, double y, double vx = 0, double vy = 0, double sigma = 0)
     return t;
 }
 // from a stand, a command of v held for 20 ms and the stop: some millimetres; at speed v: what it really needs
-double stop_way(double v) { return v * (num::brake_delay + 0.02) + v * v / 2 / num::decel_sure; }
+double stop_way(double v) { return v * (num::brake_delay + 0.04) + v * v / 2 / num::decel_sure + 0.15 * 0.15 / 2 - 0.0008; }                   // and the soft end of it
 const double kNaN = std::numeric_limits<double>::quiet_NaN();
 }  // namespace
 
@@ -145,7 +145,7 @@ TEST(a_cell_that_reaches_under_the_hull_does_not_hold_it) {
 }
 
 TEST(half_braking_still_keeps_the_hull_off_the_road) {
-    const double v = 1.2, full = num::box_front + stop_way(v), weak = num::hull_front + v * 0.12 + v * v;
+    const double v = 1.2, full = num::box_front + stop_way(v), weak = num::hull_front + v * 0.14 + v * v;
     CHECK(weak > full + 0.3);
     Q r; r.at({0, 0, 0}, v, 0); r.s.things.push_back(quad(full + 0.15 + 2, 0, 0, 2, 3, Cls::floor, Use::road)); r.make(); CHECK(!r.passes(v, 0));
     Q t; t.at({0, 0, 0}, v, 0); t.s.things.push_back(quad(full + 0.15 + 2, 0, 0, 2, 3, Cls::wall)); t.make(); CHECK(t.passes(v, 0));
@@ -210,7 +210,7 @@ TEST(the_chairs_own_shape_only_when_it_parks_and_creeps) {
 }
 
 TEST(behind_it_people_have_person_stop_too) {
-    const double at = num::hull_rear + num::person_stop + 0.25 + 0.3 * 0.12 + 0.045;
+    const double at = num::hull_rear + num::person_stop + 0.25 + stop_way(0.3);
     Q q; q.at({0, 0, 0}, -0.3, 0); q.s.people = {person(-at + 0.004, 0)}; q.make(); CHECK(q.ask(-0.3, 0).reason == Reason::person);
     q.s.people = {person(-at - 0.004, 0)}; q.make(); CHECK(q.passes(-0.3, 0));
 }
@@ -240,7 +240,25 @@ TEST(a_person_very_near_lets_it_go_away) {
         Q q; q.s.people = {person(x, 0)}; q.at({0, 0, 0}, 0.2, 0); q.make(); CHECK(!q.passes(0.2, 0));
         q.at({0, 0, 0}, -0.2, 0); q.make(); CHECK(q.passes(-0.2, 0));
     }
-    Q q; q.at({0, 0, 0}, 0.3, 0); q.s.people = {person(0.3, 0.62)}; q.make(); CHECK(q.passes(0.3, 0));           // beside it
+    Q q; q.at({0, 0, 0}, 0.3, 0); q.s.people = {person(0.3, 0.69)}; q.make(); CHECK(q.passes(0.3, 0));           // beside it, 0.12 m off
+    q.s.people = {person(0.3, 0.62)}; q.make(); CHECK(!q.passes(0.3, 0)); CHECK(q.passes(0, 0) == false);                 // nearer than person_stop, along it is not away
+}
+
+TEST(one_who_overtakes_while_it_turns) {
+    // from a run among drawn walkers: it turned left at 0.8 m/s before somebody who came from behind on its left. What was not
+    // sure of his place once made him 'touch' the standing chair, and that excused all that came after
+    Q q; q.at({0, 0, 0}, 0.77, 0.88); q.s.people = {person(-0.38, 0.52, 1.13, 0.23, 0.05)}; q.s.people[0].sigma_v = 0.1f;
+    for (int k = 6; k > 0; --k) q.s.before.push_back({-0.02 * k, 0.85, 1.0});
+    q.make(); CHECK(!q.passes(0.89, 1.0)); CHECK(q.ask(0.89, 1.0).reason == Reason::person);
+}
+
+TEST(one_behind_the_corner_while_it_backs) {
+    // from another: it backed for 0.4 s while somebody 0.05 m off went round its rear corner, and touched him
+    for (double y : {0.59, 0.5, 0.3}) for (double vx : {-0.4, 0.0, 0.4}) for (double v : {-0.05, -0.2, -0.4}) for (double w : {-0.3, 0.0, 0.3}) {
+        const double x = y > 0.55 ? -0.1 : -0.159 - 0.27;
+        Q q; q.at({0, 0, 0}, v, w); q.s.people = {person(x, y > 0.55 ? 0.32 + 0.3 : y, vx, -0.3, 0.05)}; q.make();
+        CHECK(!q.passes(v, w));
+    }
 }
 
 TEST(the_cells_of_a_person_who_is_followed_are_not_a_second_one) {
@@ -305,6 +323,7 @@ Scene draw(std::mt19937& r, double crowd) {
     for (int i = 0; i < std::min(m, 32); ++i) {
         const Pose2 o = rel(uni(r, -2.0, 4.0), uni(r, -2.5, 2.5)); const double a = uni(r, -3.1, 3.1), v = one_in(r, 3) ? 0 : uni(r, 0.3, 1.6);
         s.people.push_back(person(o.x, o.y, v * std::cos(a), v * std::sin(a), 0)); s.people.back().radius = float(uni(r, 0.2, 0.3)); s.people.back().id = uint32_t(i + 1);
+        if (one_in(r, 2)) { s.people.back().p_xx = s.people.back().p_yy = float(std::pow(uni(r, 0, 0.1), 2)); s.people.back().sigma_v = float(uni(r, 0, 0.2)); }
     }
     if (!one_in(r, 10)) s.people.erase(std::remove_if(s.people.begin(), s.people.end(), [&](const Track& t) { return to_disc(s.chair, kHullB, t.x, t.y) <= double(t.radius); }), s.people.end());
     return s;
@@ -329,11 +348,11 @@ TEST(drawn_worlds_nothing_passes_that_the_second_judge_sees_touching) {
         const bool pass = c.result == CheckResult::passed;
         // as assumed, by the wheels, as fast as the wheels can, and somewhere between
         const double gone = 2 * num::decel_sure / num::track;
-        const Turns how[4] = {{}, {num::turn_accel_max, 1}, {gone, 0}, {uni(r, num::turn_accel_max, gone), uni(r, 0, 1)}};
+        const Turns how[4] = {{num::turn_accel_max, 0, 0.15}, {num::turn_accel_max, 1, 0.15}, {gone, 0, 0.15}, {uni(r, num::turn_accel_max, gone), uni(r, 0, 1), uni(r, 0, 0.15)}};
         std::vector<std::vector<Step>> ways; for (const Turns& h : how) ways.push_back(drive(q.s, v, w, 0.02, 1.0, h));
         const auto& way = ways[0]; const auto still = std::vector<Step>{way.front()};
         // too near already: judged is the hull, and by what it does not touch yet
-        const bool close = touches(still, kBoxB, q.m.cells(3)) || meets(still, kBoxB, q.s.people) || [&] { for (auto& t : q.s.people) if (to_disc(q.s.chair, kBoxB, t.x, t.y) <= double(t.radius)) return true; return false; }();
+        const bool close = touches(still, kBoxB, q.m.cells(3)) || [&] { for (auto& t : q.s.people) if (to_disc(q.s.chair, kBoxB, t.x, t.y) <= double(t.radius) + 2 * std::sqrt(double(t.p_xx))) return true; return false; }();
         near += close;
         if (pass) {
             ++passed;
@@ -342,8 +361,10 @@ TEST(drawn_worlds_nothing_passes_that_the_second_judge_sees_touching) {
             if (close) { others.clear(); for (const auto& t : q.m.cells(6)) if (!overlap(outline(q.s.chair, {kHullB.f + 0.002, kHullB.r + 0.002, kHullB.s + 0.002}), t.p)) others.push_back(t); }
             if (std::getenv("SHOW")) for (double less : {0.0, 0.0005, 0.001, 0.002, 0.005, 0.02}) {
                 Body b = close ? kHullB : kBoxB; b.f -= less; b.r -= less; b.s -= less;
-                const bool t = touches(way, b, others), m = meets(way, b, q.s.people);
-                if (t || m) std::printf("    %s by more than %.4f\n", t ? "a thing" : "a person", less);
+                for (const auto& o : ways) {
+                    const bool t = touches(o, b, others), m = meets(o, b, q.s.people);
+                    if (t || m) std::printf("    %s by more than %.4f, turning as in case %d\n", t ? "a thing" : "a person", less, int(&o - ways.data()));
+                }
             }
             int at = -1; for (int k = 0; k < 4; ++k) if (touches(ways[size_t(k)], close ? kHullB : kBoxB, others) || meets(ways[size_t(k)], close ? kHullB : kBoxB, q.s.people)) at = k;
             if (at >= 0) { ++bad; std::printf("  turning as in case %d:\n", at); std::printf("  seed %u: passed, and it touches (%s)\n", g_seed + unsigned(i), close ? "too near before" : "free before"); }
@@ -358,7 +379,7 @@ TEST(drawn_worlds_nothing_passes_that_the_second_judge_sees_touching) {
         }
         ++refused; no_reason += c.reason == Reason::none || c.reason == Reason::fault;
         const auto any = [&](auto&& f) { for (int k = 0; k < 3; ++k) if (f(ways[size_t(k)])) return true; return false; };
-        if (any([&](const auto& o) { return touches(o, kBoxB, q.s.things) || meets(o, kBoxB, q.s.people); })) { ++by[0]; continue; }
+        if (any([&](const auto& o) { return touches(o, kBoxB, q.s.things) || meets(o, kBoxB, q.s.people, true); })) { ++by[0]; continue; }
         std::vector<Poly> road; for (const auto& t : q.m.cells(6)) if (t.cls == Cls::kerb || t.use == Use::road) road.push_back(t);
         const auto cells = q.m.cells(6);
         if (any([&](const auto& o) { return touches(o, kBoxB, cells); })) ++by[1];
