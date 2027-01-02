@@ -44,6 +44,7 @@ cc_library(
 
 cc_test(
     name = "planner_test",
+    shard_count = 6,
     size = "large",  # under a minute of CPU, but a loaded machine takes its time
     srcs = ["test/planner_test.cc", "//test:check.hh"],
     copts = ["-std=c++17"],
@@ -62,6 +63,7 @@ cc_test(
 # tight corners and parking, driven to the end
 cc_test(
     name = "manoeuvre_test",
+    shard_count = 5,
     size = "large",  # under a minute of CPU, but a loaded machine takes its time
     srcs = ["test/manoeuvre_test.cc", "//test:check.hh"],
     copts = ["-std=c++17"],
@@ -71,6 +73,7 @@ cc_test(
 # the same when something goes wrong on the way, from many places
 cc_test(
     name = "manoeuvre_long_test",
+    shard_count = 3,
     timeout = "eternal",
     srcs = ["test/manoeuvre_long_test.cc", "//test:check.hh"],
     copts = ["-std=c++17"],
