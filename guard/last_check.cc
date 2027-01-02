@@ -16,6 +16,7 @@ constexpr double kEven = 0.001;             // m that rolling in steps may be of
 constexpr double kTouch = 0.002;            // m: nearer than this to the hull counts as at it
 constexpr double kReach = 1.0512;          // m: the box's farthest corner from the axle's middle, hypot(box_front, box_side)
 constexpr double kStands = 0.05;           // s
+constexpr double kWays = 0.008;            // m: what a way between the ones that are looked at may come nearer, and the steps in time
 constexpr double kFar = 0.5;               // m: from somebody
 constexpr double kStill = 0.005;            // m/s, rad/s: what is left of a stop, and not worth a look
 constexpr double kSoon = 20e6;             // ns a stamp may lie ahead of now: the clocks' mapping, never more
@@ -522,7 +523,7 @@ chair::Check LastCheck::look(uint64_t now_ns, const PoseAt& pose, const MapView&
             if (nearer) continue;
         }
         for (int k = r.now; k <= last;) {
-            const double t = std::max(r.p[k].t, -t0), gap = to_person(r.p[k], kAmong, p, t, t0, s_) - 0.002;   // and two millimetres for the steps in time
+            const double t = std::max(r.p[k].t, -t0), gap = to_person(r.p[k], kAmong, p, t, t0, s_) - kWays;
             const double half = (k + 1 < r.n ? (r.p[k + 1].way - r.p[k].way) / 2 : 0) + kEven;
             if (gap <= half) {
                 // Wherever they may be then, one place after the other: is the outline nearer to it than if the chair stood?
@@ -536,7 +537,7 @@ chair::Check LastCheck::look(uint64_t now_ns, const PoseAt& pose, const MapView&
                     const Person here = at_place(f); const double stands = apart_of(stand, here);
                     if (to_person(r.p[k], kAmong, there, t, t0, s_) <= half + between) nearer = apart_of(r.p[k], here) < stands - 1e-4;
                     // and the box comes to nobody whom it would not hold if the chair stood, though the outline gets away: the box reaches farther ahead than behind
-                    if (!nearer) { const double then = to_person(r.p[k], kBox, here, 0, 0, s_), now = to_person(stand, kBox, here, 0, 0, s_); nearer = then <= half + between + 0.004 && now > -between - 0.005 && then < now - 1e-4; }
+                    if (!nearer) { const double then = to_person(r.p[k], kBox, here, 0, 0, s_), now = to_person(stand, kBox, here, 0, 0, s_); nearer = then <= half + between + kWays && now > -between - kWays && then < now - 1e-4; }
                     if (stands <= -p.r) break;                           // into the middle of a chair that stands nobody walks on; past it, touching, they do
                 }
                 if (nearer) {
