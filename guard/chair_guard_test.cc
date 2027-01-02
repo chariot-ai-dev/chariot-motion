@@ -103,6 +103,18 @@ TEST(together_it_drives_slows_and_stops) {
     CHECK(slower); CHECK(std::fabs(g.s.v) < 0.03); CHECK(gap > 0.07 && gap < 0.35);
 }
 
+// The map goes away: first its views are old (slow), then it is (stop). A new start after that must not stay slow for good.
+TEST(a_new_start_is_not_slow_for_a_view_that_was_old_before_the_stop) {
+    F f; f.fresh(); CHECK_NEAR(f.ask().v, num::speed_max, 1e-6);
+    const Views last = f.views; const uint64_t map = f.map;
+    for (int i = 0; i < 300; ++i) { f.now += 20 * kMs; f.fresh(); f.views = last; f.map = map; f.ask(); }
+    CHECK(f.ask().hand_over); f.now += 20 * kMs; f.fresh(); f.h.start(); f.ask();
+    for (int i = 0; i < 30; ++i) { f.now += 20 * kMs; f.fresh(); f.ask(); }
+    CHECK_NEAR(f.ask().v, num::speed_max, 1e-6); CHECK(f.ask().fault == Fault::none);
+    F g; g.fresh(); g.views.v[0].t_ns = g.now - 250 * kMs; g.ask(); g.h.start();      // old just now: the start does not take its half second away
+    g.now += 20 * kMs; g.fresh(); CHECK_NEAR(g.ask().v, num::speed_slow, 1e-6);
+}
+
 TEST(together_faults_cap_and_stop) {
     G g; g.s.v = 0.8; g.g = ChairGuard{}; Out o;
     for (int i = 0; i < 60; ++i, g.now += 20 * kMs) { g.look(); o = g.g.step(g.now, g.in, false); }
