@@ -26,6 +26,8 @@ constexpr double kWorth = 0.3, kWaits = 0.5, kAsked = 1.0;      // m: a way back
 constexpr double kRetreat = 2.0;                // m it goes back the way it came, where it finds no other
 constexpr int kOuts = 3;                        // times it goes out of a place again the way it came, to begin anew
 constexpr double kPause = 5.0;                  // s it stands when it has found none, before it looks again
+constexpr int kLeads = 3;                       // steps together that the line must lead on before a second manoeuvre from one place is left for it
+constexpr double kAgain = 0.6;              // m along a second manoeuvre from one place before the line is asked again
 constexpr double kOnward = 2.0;                  // m the line must lead on before a manoeuvre's last piece is left for it
 constexpr double kLastPiece = 1.0;               // m before the goal: from here on the line stays
 constexpr int kTricks = 3, kSearches = 12;      // searches from one place; and for one parking in all
@@ -82,6 +84,7 @@ struct Planner::Inside {
     bool waits_behind(const State&, double length) const;
     bool makes_room(uint64_t now, const State&, Why);
     Why lets_cross(const State&, double wish, Bounds&, chair::Plan&, bool& laned, Drive&, Why);
+    int led = 0;                                // steps for which the line has led on from a manoeuvre's last piece
     bool for_person = false;                    // what the permit allows less is for a person
     double chosen = -1;                         // m/s: the speed at which it lets somebody cross; < 0: nobody crosses
     // since when it drives with something in the box, and how much room there was then. Until it is clear again, or a manoeuvre begins from there.
@@ -391,7 +394,10 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
     else if (seconds(now, home_ns) > kPause) { turn.forget(); homeward = false; out.n_way = 0; laned = false; return Why::searching; }
     note(s);
     // ahead in its last piece: the line again as soon as that leads on from here
-    const bool last = turns && searches < 2 && leg + 1 == turn.legs() && turn.leg(leg).dir > 0 && s.v > 0.05;       // stuck once more at one place: then to its end
+    // stuck once more at one place: then farther along it first, for the line from there led nowhere, and only if it leads on for some steps together
+    const bool again = searches >= 2, on = !again || std::hypot(s.p.x - turn.start().x, s.p.y - turn.start().y) > kAgain;
+    const bool last = turns && on && leg + 1 == turn.legs() && turn.leg(leg).dir > 0 && s.v > 0.05;
+    if (!last) led = 0;
     if (turns && !last) {
         bool done;
         const Why why = legs(s, out, laned, most, done);
@@ -491,14 +497,16 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
     beside = beside && tricks < kTricks && turn.state() != Manoeuvre::State::failed;
     if (beside && why == Why::none) { out.n_way = 0; laned = false; why = Why::no_way; }
     if (last) {
-        if (why != Why::none || (d.held != Held::no && d.free < kOnward)) {
+        const bool leads = why == Why::none && (d.held == Held::no || d.free >= kOnward);
+        led = leads ? led + 1 : 0;
+        if (!leads || (again && led < kLeads)) {
             bool done;
             out.n_way = 0; laned = false;
             why = legs(s, out, laned, most, done);
             if (!done) return why;
             why = Why::no_way;
         }
-        turn.forget(); stuck_ns = 0;
+        turn.forget(); stuck_ns = 0; led = 0;
         return why;
     }
     // no way on because of what stands there: after a moment it looks for a manoeuvre, if it may drive

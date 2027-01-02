@@ -368,6 +368,21 @@ TEST(slower_in_time_beside_who_comes_by_himself) {
     std::printf("  too fast by %.2f m/s, with it %.2f; 0.5 s after the word %.2f m/s, with it %.2f\n", faster[0], faster[1], later[0], later[1]);
     CHECK(faster[0] > 0.5); CHECK(faster[1] < 0.05); CHECK(later[1] < 0.75 && later[0] > 0.8);
 }
+// Stopped beside a thing that leaves 1.2 m to the kerb, it gets out by its second manoeuvre from there, and that goes on for metres at creep speed: it leaves it
+// when the plain way leads on again, and not for a single step.
+TEST(leaves_a_manoeuvre_when_the_way_is_free_again) {
+    double longest = 0;
+    for (const auto& q : {chair::Pose2{9.0077, -0.3151, 0.2288}, {8.9992, -0.2894, 0.1764}, {8.9407, -0.3531, 0.1932}, {8.9755, -0.3317, 0.1690}, {8.9074, -0.3214, 0.1036}}) {
+        Planner p; World w; w.at(q.x, q.y, q.heading); w.to(20, 0);
+        w.ground = [](double x, double y) { return x >= 8 && x < 9 && y >= 0.1 ? wall() : y < -1.2 ? road() : y < -1.1 ? Cell{chair::Cls::kerb} : y >= 1.1 ? wall() : Cell{}; };
+        int i = 0, times = 0; bool was = false;
+        for (; i < 300 && w.pose.p.x < 13; ++i) { w.step(p); const bool is = p.trace().manoeuvres; times += is && !was; was = is; }
+        longest = std::max(longest, 0.1 * i);
+        CHECK(w.pose.p.x >= 13); CHECK(times <= 3);
+    }
+    std::printf("  4 m on after %.1f s at most\n", longest);
+    CHECK(longest < 13);
+}
 TEST(goes_round_on_the_side_asked) {
     for (auto side : {chair::Side::left, chair::Side::right}) {
         Planner p; World w;
