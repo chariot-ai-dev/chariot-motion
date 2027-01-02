@@ -6,6 +6,7 @@
 #include <new>
 #include <random>
 
+#include "planner/motion.hh"
 #include "planner/test/world.hh"
 #include "test/check.hh"
 
@@ -257,6 +258,68 @@ TEST(meets_people) {
         CHECK(w.least_person > num::person_stop);
     }
 }
+// What the speed alone could do: the chair goes straight on, and after a moment changes to some speed between standing and what it has. m, the best of them.
+static double by_speed(const World& w, double v0, const world::Person& o) {
+    double best = -9;
+    for (int part = 0; part <= 10; ++part) for (double wait = 0; wait < 1.1; wait += 0.2) {
+        double x = w.pose.p.x, v = w.pose.v, least = 9, ahead;
+        for (double t = 0.05; t < 5; t += 0.05) {
+            const double to = t < wait ? double(w.pose.v) : v0 * part / 10;
+            v = to > v ? std::min(to, v + 0.03) : std::max(to, v - 0.05); x += 0.05 * v;
+            least = std::min(least, planner::gap({x, w.pose.p.y, 0}, o.x + o.vx * t, o.y + o.vy * t, 0.25, ahead));
+        }
+        best = std::max(best, least);
+    }
+    return best;
+}
+TEST(lets_cross_who_gives_no_way) {             // from aside and behind-aside, in view all the time; they would meet in 2 to 3 s
+    int moving = 0, standing = 0, hopeless = 0, there = 0, extra = 0; double fastest_over = 0;
+    for (int k = 0; k < 50; ++k) {
+        std::mt19937 g(unsigned(k) + 1);
+        const auto u = [&](double a, double b) { return std::uniform_real_distribution<>(a, b)(g); };
+        Planner p; World w;
+        w.ground = [](double, double y) { return std::abs(y) > 5 ? wall() : Cell{}; };
+        const double v0 = u(0.5, 1.2);
+        w.at(0, 0, 0); w.to(10, 0); w.permit.v_max = float(v0);
+        for (int i = 0; i < 25; ++i) w.step(p);
+        const double in = u(2, 3), fast = u(0.7, 1.0), side = g() % 2 ? 1 : -1, dir = u(40, 110) / 57.3, vx = fast * std::cos(dir), vy = -side * fast * std::sin(dir);
+        w.people.push_back({w.pose.p.x + w.pose.v * in + u(-0.16, 0.85) - vx * in, w.pose.p.y - vy * in, vx, vy, 9});
+        const double could = by_speed(w, v0, w.people[0]);
+        bool moved = false, stood = false; double ahead, least = 9;
+        w.fastest = 0;
+        for (int i = 0; i < 400 && p.trace().why != Why::arrived; ++i) {
+            w.step(p);
+            const double d = planner::gap(w.pose.p, w.people[0].x, w.people[0].y, 0.25, ahead);
+            least = std::min(least, d);
+            if (d < 0) (std::abs(w.pose.v) > 0.03 ? moved : stood) = true;
+        }
+        moving += moved; standing += stood && !moved; hopeless += could < 0; extra += (moved || stood) && could > 0.05; there += p.trace().why == Why::arrived;
+        fastest_over = std::max(fastest_over, w.fastest - v0);
+    }
+    std::printf("  50 crossings: touched by the moving chair %d, standing %d, where no speed avoids it %d; %d there\n", moving, standing, hopeless, there);
+    CHECK(moving == 0); CHECK(extra == 0); CHECK(standing <= hopeless + 1); CHECK(there == 50); CHECK(fastest_over < 0.01);
+}
+// Somebody stands in the way and there is no room beside them: back a little over the ground it came by, to try from there. Not at somebody who came to stand
+// behind it meanwhile, and not over ground that it does not see now. When who stood before it is gone, it goes on, whatever is behind.
+TEST(back_from_who_stands) {
+    for (int c = 0; c < 3; ++c) {
+        Planner p; World w; bool blind = false;
+        w.ground = [&](double x, double y) { Cell q = std::abs(y) > 0.9 ? wall() : Cell{}; if (blind && x < w.pose.p.x - num::hull_rear - 0.05) q.age = 250; return q; };
+        w.people.push_back({5, 0.01, 0, 0, 5});
+        w.at(0, 0, 0); w.to(8, 0);
+        double most = 0, back = 0; bool stood = false;
+        for (int i = 0; i < 900 && p.trace().why != Why::arrived; ++i) {
+            if (i == 500) w.people[0].x = 50;
+            w.step(p);
+            if (!stood) most = std::max(most, w.pose.p.x);               // from there on: from where it stood when they came behind it
+            if (i < 500) back = std::max(back, most - w.pose.p.x);
+            if (c && !stood && w.pose.p.x > 1.5 && std::abs(w.pose.v) < 0.03) { stood = true; most = w.pose.p.x; back = 0; if (c == 1) w.people.push_back({w.pose.p.x - num::hull_rear - 0.6, 0, 0, 0, 6}); else blind = true; }
+        }
+        std::printf("  %s: back %.2f m, %s, least %.2f m to a person\n", c == 0 ? "nobody behind" : c == 1 ? "somebody behind" : "not seen behind", back, p.trace().why == Why::arrived ? "there" : "not there", w.least_person);
+        CHECK(w.least_person > num::person_stop); CHECK(p.trace().why == Why::arrived); CHECK(c == 0 || stood);
+        CHECK(c == 0 ? back > 1.0 : c == 1 ? back < 0.35 - num::person_stop : back < 0.05);
+    }
+}
 TEST(goes_round_on_the_side_asked) {
     for (auto side : {chair::Side::left, chair::Side::right}) {
         Planner p; World w;
@@ -289,6 +352,45 @@ TEST(yields) {
     w.at(0, 0, 0); w.to(6, 0); w.permit.command = Command::yield;
     for (int i = 0; i < 100; ++i) w.step(p);
     CHECK(w.least_person > num::person_stop); CHECK(w.fastest < 0.52); CHECK(w.goods > 3);
+}
+// To make room it goes back as one leg of some length, or not at all: not for a moment's word, not at people who wait behind, not over what it does not see.
+TEST(yields_back_or_stands) {
+    const char* const names[] = {"free behind", "asked for a moment", "somebody waits behind", "not seen behind", "a wall behind"};
+    for (int c = 0; c < 5; ++c) {
+        Planner p; World w;
+        w.ground = [&](double x, double y) {
+            Cell q = std::abs(y) > 0.7 || (c == 4 && x < -num::box_rear - 0.25) ? wall() : Cell{};
+            if (c == 3 && x < w.pose.p.x - num::hull_rear - 0.05) q.age = 250;
+            return q;
+        };
+        w.people.push_back({num::hull_front + 0.4, 0, 0, 0, 5});
+        if (c == 2) w.people.push_back({-num::hull_rear - 0.8, 0.1, 0, 0, 6});
+        w.at(0, 0, 0); w.to(6, 0);
+        double least = 0, most = 0; int legs = 0; bool back = false;
+        for (int i = 0; i < 80; ++i) {
+            w.permit.command = c == 1 && i % 8 > 4 ? Command::slow : Command::yield; w.permit.v_max = 0.5f;
+            w.step(p);
+            if (w.pose.v < -0.005 && !back) ++legs;
+            back = w.pose.v < -0.005;
+            least = std::min(least, w.pose.p.x); most = std::max(most, w.pose.p.x);
+        }
+        std::printf("  %s: back %.2f m in %d legs\n", names[c], -least, legs);
+        CHECK(w.least_person > num::person_stop);
+        if (c == 0) { CHECK(-least > 0.3 && -least < 0.45); CHECK(legs == 1); } else { CHECK(least > -0.001); CHECK(legs == 0); }
+    }
+}
+// Ahead from where it stands: whatever is asked, the way never goes back a little first.
+TEST(ahead_is_never_back) {
+    for (Command c : {Command::go, Command::slow, Command::creep, Command::detour}) {
+        Planner p; World w;
+        w.people.push_back({1.6, 0.3, 0, 0, 5});
+        w.at(0, 0, 0.1); w.to(6, 0); w.permit.command = c;
+        for (int i = 0; i < 40; ++i) {
+            if (i == 6) w.people[0].x = 9;
+            w.step(p);
+            for (uint32_t k = 0; k < w.plan.n_way; ++k) CHECK(w.plan.way[k].v >= 0);
+        }
+    }
 }
 TEST(follows) {
     Planner p; World w;

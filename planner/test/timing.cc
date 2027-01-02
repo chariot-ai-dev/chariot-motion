@@ -21,10 +21,10 @@ int main(int argc, char** argv) {
     const size_t most = argc > 1 ? size_t(std::atoi(argv[1])) : 2000;
     std::mt19937 g(argc > 2 ? unsigned(std::atoi(argv[2])) : 1);
     const auto u = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(g); };
-    const char* const kinds[] = {"alone, a few things", "up to 8 people", "20 to 32 people", "parking", "a tight corner", "no way in"};
+    const char* const kinds[] = {"alone, a few things", "up to 8 people", "20 to 32 people", "parking", "a tight corner", "no way in", "up to 12 who cross"};
     std::printf("%-22s %7s | %6s %6s %6s ms of its own | %6s ms by the wall | %6s over 50, %s over 100\n", "", "scenes", "median", "99%", "worst", "worst", "wall", "wall");
     std::vector<double> search;
-    for (int kind = 0; kind < 6; ++kind) {
+    for (int kind = 0; kind < 7; ++kind) {
         std::vector<double> own, wall_;
         for (int k = 0; own.size() < most; ++k) {
             World w; planner::Planner p;
@@ -40,6 +40,13 @@ int main(int argc, char** argv) {
                 const int n = kind == 0 ? 0 : kind == 1 ? int(u(1, 9)) : int(u(20, 33));
                 for (int i = 0; i < n; ++i) { const double v = g() % 4 ? u(0.5, 1.5) * (g() % 2 ? 1 : -1) : 0; w.people.push_back({u(2, 14), u(-wide / 2 + 0.3, wide / 2 - 0.3), v, v ? u(-0.1, 0.1) : 0, uint32_t(i + 1)}); }
                 w.at(0, 0, u(-0.3, 0.3)); w.to(12, 0);
+            } else if (kind == 6) {
+                w.ground = [](double, double y) { return std::abs(y) > 5 ? wall() : Cell{}; };
+                w.at(0, 0, 0, 0.6); w.to(12, 0);
+                for (int i = int(u(1, 13)); i > 0; --i) {
+                    const double in = u(1, 7), v = u(0.5, 1.2), to = u(40, 110) / 57.3, side = g() % 2 ? 1 : -1, x = v * std::cos(to), y = -side * v * std::sin(to);
+                    w.people.push_back({u(0.5, 7) - x * in, -y * in, x, y, uint32_t(i)});
+                }
             } else if (kind == 4) {
                 const double narrow = u(1.3, 1.8);
                 w.ground = [narrow](double x, double y) { return (std::abs(y) < narrow / 2 && x < 5 + narrow / 2) || (std::abs(x - 5) < narrow / 2 && y > -narrow / 2) ? Cell{} : wall(); };

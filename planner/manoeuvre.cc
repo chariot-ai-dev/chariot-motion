@@ -33,6 +33,8 @@ bool Manoeuvre::free(const Room& room, double x, double y, double h, double& lea
     const Room::Least r = room.hull({x, y, h});
     if (r.edge < need_.edge || r.thing < need_.thing || !(to_pose_ ? r.slim : r.clear)) {
         // who begins with something in the box may leave it, and comes no nearer
+        // but what the driving asks of this start it must keep, or the leg that is found is refused, and found again
+        if (to_pose_ ? now_.still_slim && !r.still_slim : now_.still_clear && !r.still_clear) return false;
         if ((to_pose_ ? now_.slim : now_.clear) || std::hypot(x - start_.x, y - start_.y) > kAway || r.edge < std::min(need_.edge, now_.edge - 0.01) || r.thing < std::min(need_.thing, now_.thing - 0.01)) return false;
     }
     least = std::min(least, std::min(r.edge, r.thing + 0.05));

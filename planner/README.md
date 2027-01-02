@@ -13,4 +13,18 @@ The chair's planner (CH-DES-010): from the pose, the ground map, the tracks and 
 | `solver/` | the optimal-control stage: generated C. Without it the candidate is driven |
 | `tools/make_scenes.py` | writes `test/data/share_scenes.txt` from the reference |
 
+What holds for every plan:
+
+- A goal is a pose of `base_link`. It has arrived within `goal_near`; parking aims for half of `park_near` and `park_turn`.
+- No clock decides anything in here: the work is counted, so the same inputs give the same plan on every machine. Who calls it measures the time and says
+  `too_late()`; then only the way to stop is left.
+- A way is looked for with `plan_spare` more room than the last check asks, and driven while a third of it is left.
+- `searching` is not `no_room`: the first says that it has not finished looking, or looks anew from elsewhere; only the second is an answer.
+- Somebody who crosses may give no way. The speeds are compared by how near they would come in the next 3 s, the seconds included in which the chair stands. It drives on only
+  if that leaves them 0.20 m, and never faster than the permission.
+- Asked to yield, with no way aside, it goes back 0.4 m as one leg: only after it has stood asked for a second, with at least 0.3 m free, over what it sees now,
+  and with nobody waiting behind. From standstill a way ahead never begins backwards.
+- Where it finds no way on, it goes back up to 2 m over the ground it came by, and tries from there: three times at one place, only over what it sees now, and
+  not at somebody who stands behind it.
+
 Tests: `bazel test //planner/...`, or with g++ alone: all `*.cc` here, `solver/none.cc` and one of `test/*_test.cc`.

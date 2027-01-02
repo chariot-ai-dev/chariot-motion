@@ -38,7 +38,8 @@ void steer(const State&, const double (*way)[2], int n, double speed, double lat
 // Steers along poses of the axle with their direction, as exactly as it can: a leg of a manoeuvre. from: the pose next to the chair; moved on.
 void steer(const State&, const chair::Pose2* leg, int n, int dir, int& from, Lane&);
 
-struct Bounds { double v = 0; bool manoeuvre = false, parks = false; };                // m/s, at most; a manoeuvre is at creep speed all the way; parks: the true shape is kept clear, not the driving box
+// came: back along the way it came by: the room round the outline counts as ever, the spare round the box does not, for it was there
+struct Bounds { double v = 0; bool manoeuvre = false, parks = false, came = false; };                // m/s, at most; a manoeuvre is at creep speed all the way; parks: the true shape is kept clear, not the driving box
 enum class Held : uint8_t { no, thing, edge, person };
 struct Drive {
     bool ok = false;                            // false: it cannot even stop before what is in the way
@@ -55,5 +56,8 @@ bool holds(const State&, const chair::Plan&, int dir, const Bounds&, const Room&
 
 // m between the outline at a pose and a round person; ahead: how much of the direction to them is ahead, -1 to 1
 double gap(const chair::Pose2&, double x, double y, double r, double& ahead);
+// How near those come who cross the chair's way, if they go on as they do and give way to nobody, and the chair drives this plan: its way, else its way to stop;
+// and stands where that ends, for standing in their way is no better. m, at most 1.
+double crossed(const State&, const chair::Plan&, const Passer* who, int passers);
 
 }  // namespace planner
