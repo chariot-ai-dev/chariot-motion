@@ -211,3 +211,30 @@ TEST(a_bad_pose_or_time_stops) {
 }
 
 CHECK_MAIN()
+
+// What the faults or the last check cut is told to it by sent(). Every plan begins at the speed the chair has and gets faster; the chair never does. It has to stay
+// on the plans' bend: with the turn of the faster chair each plan would begin from more bend than the one before.
+TEST(cut_to_less_than_the_plan_it_keeps_its_bend) {
+    for (const double bend : {0.7, -0.7}) for (const double cap : {0.5, 0.2}) {
+        const Journey j(12, 1.4, bend, bend);
+        double begins = 0; while (j.at(begins).v < cap) begins += 0.05;
+        Chair c; c.v = cap; c.w = cap * bend; c.way.assign(20, {c.v, c.w});
+        guard::Follower f; f.sent(float(c.v), float(c.w));
+        Plan p; double most = 0, least = 9;
+        for (int k = 0; k < 150; ++k) {
+            const double t = k * 0.02;
+            if (k % 5 == 0) {                                            // the whole journey is one circle: laid so that it begins where the chair is
+                p = j.plan(begins, uint32_t(k + 1)); p.t_ns = at_s(t);
+                const PlanPoint a = p.way[0]; const Pose2 back = inverse(Pose2{a.x, a.y, a.heading});
+                for (uint32_t i = 0; i < p.n_way; ++i) { PlanPoint& q = p.way[i]; const Pose2 o = compose(c.p, compose(back, Pose2{q.x, q.y, q.heading})); q.x = float(o.x); q.y = float(o.y); q.heading = float(o.heading); }
+            }
+            float v, w; f.step(at_s(t), c.pose(t), p, v, w);
+            if (v > cap) { w *= float(cap / v); v = float(cap); }
+            f.sent(v, w); c.go(v, w, 0.02);
+            if (k > 75) { most = std::max(most, c.w / c.v / bend); least = std::min(least, c.w / c.v / bend); }
+        }
+        std::printf("  bend %+.1f, cut to %.1f m/s: driven %.2f to %.2f of it\n", bend, cap, least, most);
+        // the rest: the plan's place is compared by time, and a faster chair would be farther round by now
+        CHECK(most < (cap > 0.4 ? 1.12 : 1.25)); CHECK(least > 0.95);
+    }
+}

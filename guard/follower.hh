@@ -1,4 +1,5 @@
 // follower.hh: a plan in space and time -> the command for now (CH-DES-010). Pure: no clock, no allocation.
+// It follows by way: cut to less than the plan's speed it keeps the plan's bend, not its turn rate.
 // The chair turns about its rear axle's middle; the command is that point's speed and the turn rate, backwards too.
 #pragma once
 #include <cstdint>

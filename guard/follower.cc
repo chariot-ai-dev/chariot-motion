@@ -38,10 +38,14 @@ bool Follower::step(uint64_t now_ns, const chair::PoseAt& pose, const chair::Pla
     double dt = s_.period;
     if (last_ns_ && now_ns > last_ns_) dt = std::min(double(now_ns - last_ns_) * 1e-9, 0.1);
     last_ns_ = now_ns;
-    const auto rates = [&](double gv, double gw, double down) {
-        gv = std::clamp(gv, -num::speed_max, num::speed_max); gw = std::clamp(gw, -num::turn_max, num::turn_max);
+    const auto next = [&](double gv, double down) {                       // the speed of this step on the way to gv
+        gv = std::clamp(gv, -num::speed_max, num::speed_max);
         const bool slower = std::fabs(gv) < std::fabs(v_) || gv * v_ < 0;
-        v_ = float(near_to(v_, gv, (slower ? down : num::accel_max) * dt));
+        return near_to(v_, gv, (slower ? down : num::accel_max) * dt);
+    };
+    const auto rates = [&](double gv, double gw, double down) {
+        gw = std::clamp(gw, -num::turn_max, num::turn_max);
+        v_ = float(next(gv, down));
         w_ = float(near_to(w_, gw, num::turn_accel_max * dt));
         v = v_; w = w_;
     };
@@ -92,6 +96,10 @@ bool Follower::step(uint64_t now_ns, const chair::PoseAt& pose, const chair::Pla
     double gw = 0;
     if (std::fabs(gv) > 1e-3) gw = r.w + std::fabs(gv) * (dir * s_.k_across * across * (std::fabs(off) < 1e-6 ? 1 : std::sin(off) / off) + s_.k_heading * std::sin(off));
     else if (std::fabs(r.v) < 1e-3 && r.w != 0) gw = r.w + 1.5 * off;    // it turns where it stands
+    // The plan's turn belongs to the plan's speed. A chair that is slower than that, because the last command was cut, turns by as much less: what it keeps is
+    // the way's bend. With the turn of a faster chair it would bend more than planned, the next plan would begin from that bend, and it would go round in a circle.
+    const double has = std::fabs(next(gv, num::decel_sure)), asks = std::fabs(r.v);
+    if (way && asks > 0.05 && has < asks) gw -= r.w * (1 - has / asks);
     rates(gv, gw, num::decel_sure);
     // the way's curve stays what it is when the turn cannot be had: then slower, not wider
     if (std::fabs(gw) > num::turn_max && std::fabs(v_) > 1e-3) { v_ = float(near_to(v_, gv * num::turn_max / std::fabs(gw), num::decel_sure * dt)); v = v_; }
