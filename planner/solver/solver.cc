@@ -18,6 +18,7 @@ namespace {
 constexpr int K = 24;                           // stages, 0.2 s apart: every second point of a way
 constexpr double kDt = 0.2, kInf = INFINITY;
 constexpr int NX = 5, NU = 2, kMostRows = 16, kMostIterations = 40;
+constexpr int kMostEvaluations = 4 * kMostIterations;
 constexpr double kDisc = num::hull_side;        // m, the radius of the two discs that stand for the chair before persons
 constexpr double kBand = num::thing_slow;       // m to a thing (an edge: 0.1 more) that are kept if the candidate keeps them
 
@@ -39,8 +40,7 @@ void move(std::array<double, NX>& x, double a, double b, double dt) {
 }  // namespace
 
 struct Solver::Inside {
-    uint64_t (*watch)() = nullptr;
-    uint64_t until = 0;
+    int looks = 0;                              // evaluations of the cost in this solve
     bool late = false;
     FatropOcpCInterface api{};
     FatropOcpCSolver* solver = nullptr;
@@ -53,8 +53,8 @@ struct Solver::Inside {
 
     static Inside& of(void* p) { return *static_cast<Inside*>(p); }
     ~Inside() { if (solver) fatrop_ocp_c_destroy(solver); }
-    // FATROP has no limit of time; its convergence check reads max_iter each time, so the next one ends it.
-    void look() { if (!late && watch() >= until) { late = true; fatrop_ocp_c_set_option_int(solver, "max_iter", 1); } }
+    // FATROP bounds its iterations, not what a search along its step takes; its convergence check reads max_iter each time, so the next one ends it.
+    void look() { if (!late && ++looks > kMostEvaluations) { late = true; fatrop_ocp_c_set_option_int(solver, "max_iter", 1); } }
 
     template <bool slope> static int cost(double scale, const double* x, const double*, const double*, double* out, const FatropOcpCDims* s, void* me) {
         Inside& in = of(me);
@@ -114,7 +114,7 @@ struct Solver::Inside {
         return 1;
     }
 
-    explicit Inside(uint64_t (*w)()) : watch(w) {
+    Inside() {
         api.get_horizon_length = [](void*) { return K; };
         api.get_nx = [](int, void*) { return NX; };
         api.get_nu = [](int k, void*) { return kind(k).nu; };
@@ -139,13 +139,13 @@ struct Solver::Inside {
     }
 };
 
-Solver::Solver(uint64_t (*watch)()) : in_(new Inside(watch)) {}
+Solver::Solver() : in_(new Inside) {}
 Solver::~Solver() = default;
 bool Solver::ready() const { return in_->solver != nullptr; }
 int Solver::iterations() const { return in_->iterations; }
 int Solver::status() const { return in_->status; }
 
-Solver::Result Solver::improve(const State& s, int dir, const Bounds& most, const Room& room, const Passer* who, int passers, uint64_t until, chair::Plan& plan) {
+Solver::Result Solver::improve(const State& s, int dir, const Bounds& most, const Room& room, const Passer* who, int passers, chair::Plan& plan) {
     Inside& in = *in_;
     in.iterations = 0; in.status = -1;
     if (!in.solver || plan.n_way < 2 * K - 1) return Result::none;
@@ -217,12 +217,12 @@ Solver::Result Solver::improve(const State& s, int dir, const Bounds& most, cons
             for (double d : at) { const double keep = std::max(0.05, std::min(ask, d - 0.01)) / ask; limit(keep * keep, kInf); }
         }
     }
-    in.until = until; in.late = false;
+    in.looks = 0; in.late = false;
     fatrop_ocp_c_set_option_int(in.solver, "max_iter", kMostIterations);
     const int bad = fatrop_ocp_c_solve(in.solver);
     const auto* stats = fatrop_ocp_c_get_stats(in.solver);
     in.iterations = stats->iterations_count; in.status = stats->return_flag;
-    if (in.late || in.watch() >= until) return Result::late;
+    if (in.late) return Result::late;
     if (bad) return Result::failed;
     // the points: its inputs driven again from where the chair is
     const auto* dims = fatrop_ocp_c_get_dims(in.solver);

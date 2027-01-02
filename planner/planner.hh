@@ -1,14 +1,15 @@
 // planner.hh: the chair's planner (CH-DES-010). From the pose, the ground map, the tracks and the rules' permission to a way with
 // speeds for the next seconds, AND ALWAYS a way to come to rest.
 //
-// No Theia, no protobuf, no I/O; nothing is allocated after construction, nothing is thrown. Time comes in as now_ns. The one clock
-// that is read is the stopwatch of the deadline (Settings::watch); it never decides what is old.
+// No Theia, no protobuf, no I/O; nothing is allocated after construction, nothing is thrown. Time comes in as now_ns. No clock decides
+// anything in here: the work of a step is bounded by counting it (looks of the search, evaluations of the solver), so the same input gives the same plan
+// on any machine, however busy. Who runs it holds a watch to it, and calls too_late() when solve_time_max has passed.
 //
 //   planner::Planner p;
 //   p.step(now_ns, pose, map, tracks, permit, plan);      // ten times a second
 //
 // out.result: good: `way` may be driven. stop: nothing is to be driven (no permission, arrived, something old, no way free): only `stop` is valid
-//             and n_way is 0. late, fail: the same, because the deadline passed or something went wrong inside.
+//             and n_way is 0. late, fail: the same, because the time was up (too_late) or something went wrong inside.
 // out.stop is valid whatever the input was. It begins at the pose predicted to now_ns. If there is a way, it leads along that way.
 // Points are of base_link (the rear axle's middle) in odom; t counts from out.t_ns = now_ns.
 #pragma once
@@ -34,7 +35,7 @@ struct Settings {
     bool share = true;                          // the way shared with people; false: straight along the line
     bool solve = true;                          // the optimal-control stage, if the solver is built in
     uint32_t uses = 1u << uint32_t(chair::Use::sidewalk);      // ground uses it may drive on by itself, bit = chair::Use
-    uint64_t (*watch)() = nullptr;              // ns, monotonic; null: CLOCK_MONOTONIC
+    uint64_t (*watch)() = nullptr;              // ns: only to say in Trace and Plan::solve_ms what took how long; null: they stay 0
 };
 
 struct Trace {                                  // of the last step, for the log and the tests
@@ -55,6 +56,8 @@ public:
 
     void step(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, chair::Plan& out);
     void step(uint64_t now_ns, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, const Modes*, chair::Plan& out);
+    // That step took too long: of its plan only the way to stop is left, and it says so. The next step goes on as if nothing had been.
+    void too_late(chair::Plan& out);
     const Trace& trace() const;
     bool has_solver() const;                    // the optimal-control stage is built in
     void forget();                              // what it remembers of people and of its last plan

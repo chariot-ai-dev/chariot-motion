@@ -168,6 +168,37 @@ TEST(comes_to_goals_all_around) {                // with base_link, and stays th
         CHECK(std::hypot(w.pose.p.x - x, w.pose.p.y - y) < 0.32);
     }
 }
+// A step that took too long (who runs the planner says so): of its plan only the way to stop is left. Then it goes on as if nothing had been.
+TEST(a_late_step_is_a_stop_and_no_more) {
+    for (int row : {1, 5, 12}) {
+        Planner p; World w;
+        w.ground = [](double, double y) { return std::abs(y) > 2 ? wall() : Cell{}; };
+        w.at(0, 0, 0); w.to(12, 0);
+        for (int i = 0; i < 25; ++i) w.step(p);
+        const double v = w.pose.v;
+        CHECK(v > 1.0);
+        for (int i = 0; i < row; ++i) {
+            w.late = true; w.step(p);
+            CHECK(w.plan.result == chair::PlanResult::late && w.plan.n_way == 0 && p.trace().why == Why::late);
+            CHECK(w.plan.n_stop > 1 && w.plan.stop[w.plan.n_stop - 1].v == 0);
+        }
+        CHECK(w.pose.v < v);
+        w.late = false; w.step(p);              // at once, and not only within a second
+        CHECK(w.plan.result == chair::PlanResult::good && w.plan.n_way > 1);
+        for (int i = 0; i < 200 && p.trace().why != Why::arrived; ++i) w.step(p);
+        CHECK(p.trace().why == Why::arrived);
+    }
+}
+TEST(late_steps_at_random) {                    // one in twenty: past somebody who stands there
+    for (int k = 0; k < 6; ++k) {
+        Planner p; World w; std::mt19937 g(unsigned(k) + 1);
+        w.ground = [](double, double y) { return std::abs(y) > 1.5 ? wall() : Cell{}; };
+        w.people.push_back({4, 0.03 * (k - 2), 0, 0, 5}); w.at(0, 0, 0); w.to(12, 0);
+        for (int i = 0; i < 600 && p.trace().why != Why::arrived; ++i) { w.late = g() % 20 == 0; w.step(p); }
+        CHECK(p.trace().why == Why::arrived);
+        CHECK(w.least_person > num::person_stop);
+    }
+}
 TEST(round_a_thing) {
     Planner p; World w;
     w.ground = [](double x, double y) { return std::abs(y) > 2.5 || (std::abs(x - 4) < 0.4 && std::abs(y) < 0.5) ? wall() : Cell{}; };

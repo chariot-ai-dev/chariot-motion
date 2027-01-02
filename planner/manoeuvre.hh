@@ -32,7 +32,7 @@ public:
     bool into(const Room&, const chair::Pose2& start, const chair::Pose2& goal, bool correct);
     State go_on(const Room&, int looks);        // one portion: so many looks at the whole outline, and at most the few hundred more of a last shot
     State state() const { return state_; }
-    void forget() { state_ = State::none; n_legs_ = 0; }
+    void forget() { state_ = State::none; n_legs_ = n_poses_ = 0; }
     int legs() const { return n_legs_; }
     const Leg& leg(int i) const { return legs_[i]; }
     const chair::Pose2* poses(const Leg& l) const { return poses_.data() + l.from; }

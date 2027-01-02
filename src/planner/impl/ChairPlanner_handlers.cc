@@ -8,6 +8,7 @@
 
 #include "TimerService.hh"
 #include "chair/convert.hh"
+#include "chair/numbers.hh"
 
 namespace ara::planner {
 
@@ -26,6 +27,9 @@ uint64_t now_ns() {                                       // CLOCK_MONOTONIC, as
 void step(ChairPlanner& node, ChairPlannerState& s) {
     const uint64_t now = now_ns();
     s.core->step(now, s.pose, s.map, s.tracks, s.permit, s.plan);
+    const double took = 1e-6 * double(now_ns() - now);     // by the wall: what the others of this machine took counts, too
+    s.plan.solve_ms = float(took);
+    if (took > 1e3 * ::chair::num::solve_time_max) s.core->too_late(s.plan);
     node.broadcast_plan_out_plan(::chair::to(s.plan));     // first: the follower waits for it
     const ::planner::Trace& t = s.core->trace();
     PlannerState m{};
@@ -38,7 +42,9 @@ void step(ChairPlanner& node, ChairPlannerState& s) {
 }  // namespace
 
 void ChairPlanner::init(ChairPlannerState& s) {
-    s.core = std::make_unique<::planner::Planner>();
+    ::planner::Settings set;
+    set.watch = now_ns;                                    // for what it says of itself
+    s.core = std::make_unique<::planner::Planner>(set);
     if (!s.core->has_solver()) std::fprintf(stderr, "[%s] built without its solver: it drives the first guess's way\n", kNodeName);
     pg_join<PoseOdom>();
     pg_join<GroundMapHeader>();

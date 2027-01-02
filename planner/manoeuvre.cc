@@ -14,7 +14,7 @@ constexpr double kNear = 0.08, kAway = 0.6;      // m: the box begins no nearer 
 struct Try { double edge, thing, step; };
 // m to an edge and to a thing; the first that has a way is taken. Always with the driving box clear, or the last check refuses it
 constexpr Try kTries[] = {{0.17, 0.17, 0.10}, {num::road_stop, kNear, 0.10}, {num::road_stop, kNear, 0.05}};
-constexpr int kMostLooks[] = {150000, 200000, 250000};         // at the outline, for each: what finds a way finds it in a fraction of them
+constexpr int kMostLooks[] = {100000, 150000, 150000};         // at the outline, for each: what finds a way finds it in a fraction of them
 constexpr int kMostWays = 16;                    // of a shot, the cheapest
 }  // namespace
 

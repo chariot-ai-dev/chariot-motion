@@ -156,27 +156,28 @@ Room::Least Room::hull(const chair::Pose2& p) const {
     side(f, w, r, w, 14); side(r, w, r, -w, 9); side(r, -w, f, -w, 14); side(f, -w, f, w, 9);
     const double near = std::min(least.edge, least.thing);
     if (near < 0.3) {
-        const Least hull = least;
         // the circle round a swivel is cut at the driving box's side: what is left of it as three smaller ones, whose joints the spare covers
         constexpr double more = num::park_room + kMore, round = num::caster_swing + more, side_ = num::box_side + kMore;
         struct Disc { double x, y, r; };
         constexpr double in = side_ - num::caster_y;            // from the swivel to the cut
         static_assert(in < round, "else nothing is cut");
         constexpr Disc discs[] = {{num::caster_x, num::caster_y, in}, {num::caster_x + 0.10, side_ - 0.14, 0.14}, {num::caster_x - 0.10, side_ - 0.14, 0.14}};
-        least.slim = near >= more;
+        constexpr double used = kMore - kStill;
+        least.slim = near >= more; least.still_slim = near >= more - used;
         for (const Disc& d : discs)
             for (double y : {d.y, -d.y}) {
                 const Least q = at(p.x + d.x * c - y * s, p.y + d.x * s + y * c);
                 least.slim = least.slim && std::min(q.edge, q.thing) >= d.r;
+                least.still_slim = least.still_slim && std::min(q.edge, q.thing) >= d.r - used;
             }
         const double F = num::box_front, R = -num::box_rear, W = num::box_side;
-        least.clear = near >= std::max({F - f, r - R, W - w}) - kMore;            // what is between the two outlines is nearer than that to the one, or than kMore to the other
+        least.clear = least.still_clear = near >= std::max({F - f, r - R, W - w}) - kMore;           // what is between the two outlines is nearer than that to the one, or than kMore to the other
         if (least.clear && near < std::hypot(F - f, W - w) + kMore) {
-            const bool slim = least.slim;
+            const Least with = least;
             least = {9.0, 9.0};
             side(F, W, R, W, 12); side(R, W, R, -W, 9); side(R, -W, F, -W, 12); side(F, -W, F, W, 9);
-            const bool clear = std::min(least.edge, least.thing) >= kMore;
-            least = hull; least.clear = clear; least.slim = slim;
+            const double boxed = std::min(least.edge, least.thing);
+            least = with; least.clear = boxed >= kMore; least.still_clear = boxed >= kStill;
         }
     }
     return least;

@@ -1,4 +1,6 @@
 // Tight corners and parking, driven to the end in drawn worlds. Slower than planner_test: the search is the work.
+#include <random>
+
 #include "planner/test/world.hh"
 #include "test/check.hh"
 
@@ -90,6 +92,46 @@ TEST(goes_on_from_half_way) {                   // a brake closed on the way in,
         }
         std::printf("  %s: %d of %d places half way, %d without a way, searched %.1f s at most\n", c.how, there, n, back, longest);
     }
+}
+TEST(out_again_the_way_it_came) {               // half way in something lies in the place: out again. It is taken away: in after all. It stays: no room, and never "arrived"
+    for (const bool stays : {false, true}) for (const auto& c : cases) {
+        World w; Planner p;
+        const auto place = bay(c.how[0] == 's');
+        bool lies = false;
+        w.ground = [&](double x, double y) { return lies && std::hypot(x - c.to.x, y - c.to.y) < 0.15 ? wall() : place(x, y); };
+        w.at(c.from.x, c.from.y, c.from.heading);
+        w.permit.command = Command::park; w.permit.has_goal = true; w.permit.goal = c.to;
+        const auto far = [&] { return std::hypot(w.pose.p.x - c.to.x, w.pose.p.y - c.to.y); };
+        int i = 0;
+        for (; i < 400 && far() > 1.3; ++i) w.step(p);
+        const double near = far();
+        lies = true; ++w.permit.generation;
+        double out = 0; bool wrong = false;
+        for (i = 0; i < 900; ++i) {
+            w.step(p);
+            out = std::max(out, far());
+            if (!stays && out > near + 0.8) lies = false;
+            const Why why = p.trace().why;
+            wrong = wrong || (why == Why::arrived && far() > 0.1);
+            if (why == Why::arrived || (why == Why::no_room && stays)) break;
+        }
+        std::printf("  %s, it %s: from %.2f m out to %.2f m, then %s\n", c.how, stays ? "stays" : "goes", near, out, p.trace().why == Why::arrived ? "in" : p.trace().why == Why::no_room ? "no room" : "?");
+        CHECK(!wrong); CHECK(out > near + 0.5);
+        CHECK(stays ? p.trace().why == Why::no_room : p.trace().why == Why::arrived && far() < 0.04);
+    }
+}
+TEST(a_corner_from_many_places) {               // 1.3 m wide; one step in twenty too late
+    int there = 0, n = 0; double longest = 0;
+    for (; n < 8; ++n) {
+        World w; Planner p; std::mt19937 g(unsigned(n) + 1);
+        w.ground = [](double x, double y) { return (std::abs(y) < 0.65 && x < 5.65) || (std::abs(x - 5) < 0.65 && y > -0.65) ? Cell{} : wall(); };
+        w.at(2, 0.015 * (n - 4), 0.01 * (n % 3 - 1)); w.to(5, 5);
+        int i = 0;
+        for (; i < 1000 && p.trace().why != Why::arrived; ++i) { w.late = g() % 20 == 0; w.step(p); }
+        there += p.trace().why == Why::arrived; longest = std::max(longest, 0.1 * i);
+    }
+    std::printf("  %d of %d there, the longest %.0f s\n", there, n, longest);
+    CHECK(there == n);
 }
 TEST(corrects) {
     World w;                                    // it stands 8 cm beside and 5 degrees askew

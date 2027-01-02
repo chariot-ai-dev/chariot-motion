@@ -22,22 +22,19 @@ constexpr double kOff = 0.03, kAskew = 0.035;   // m and rad from a goal that is
 constexpr int kCorrections = 3;                 // of a manoeuvre, then it stands as it is
 constexpr double kBack = 0.8, kAside = 1.5;     // m it backs up when asked to; m it goes to make room
 constexpr double kStuck = 0.5;                  // s with no way on before it looks for a manoeuvre
+constexpr int kOuts = 3;                        // times it goes out of a place again the way it came, to begin anew
+constexpr double kPause = 5.0;                  // s it stands when it has found none, before it looks again
 constexpr double kOnward = 2.0;                  // m the line must lead on before a manoeuvre's last piece is left for it
 constexpr double kLastPiece = 1.0;               // m before the goal: from here on the line stays
 constexpr int kTricks = 3, kSearches = 12;      // searches from one place; and for one parking in all
-constexpr int kLooks = 8000;                   // of the search at the outline, in one step
+constexpr int kLooks = 4000;                   // of the search at the outline, in one step
 
-uint64_t monotonic() {
-    timespec t{};
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec);
-}
 bool finite(const chair::Pose2& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.heading); }
 double seconds(uint64_t a, uint64_t b) { return a >= b ? 1e-9 * double(a - b) : -1e-9 * double(b - a); }      // a - b
 }  // namespace
 
 struct Planner::Inside {
-    explicit Inside(const Settings& s) : set(s), watch(s.watch ? s.watch : monotonic), share(num::hull_side, num::hull_front, num::hull_rear), solver(watch) {}
+    explicit Inside(const Settings& s) : set(s), watch(s.watch ? s.watch : [] { return uint64_t(0); }), share(num::hull_side, num::hull_front, num::hull_rear) {}
     Settings set;
     uint64_t (*watch)();
     Trace trace;
@@ -54,8 +51,8 @@ struct Planner::Inside {
     uint64_t shared_ns = 0, stuck_ns = 0;
     // a manoeuvre
     chair::Pose2 park_goal; uint32_t park_leg = 0; bool parks = false;
-    int leg = 0, from = 0, tricks = 0; chair::Pose2 trick_at, trick_goal;
-    std::array<chair::Pose2, 400> been{}; int n_been = 0, searches = 0; bool went_back = false;              // where it went since it began to park
+    int leg = 0, from = 0, tricks = 0; chair::Pose2 trick_at, trick_goal, place_at;
+    std::array<chair::Pose2, 400> been{}; int n_been = 0, searches = 0; int outs = 0; bool outward = false;              // where it went since it began to park
     // backing up
     bool backs = false; chair::Pose2 back_from;
     bool arrived = false; chair::Pose2 arrived_at;
@@ -71,12 +68,13 @@ struct Planner::Inside {
 
     void forget() {
         share.forget(); route.forget(); turn.forget();
-        parks = backs = arrived = false; last_line.n = 0; n_been = 0; went_back = false; leg = from = tricks = 0; stuck_ns = shared_ns = 0;
+        parks = backs = arrived = false; last_line.n = 0; n_been = 0; outs = 0; leg = from = tricks = 0; stuck_ns = shared_ns = 0;
     }
 
     Why begin(uint64_t now, const chair::PoseAt&, const chair::MapView&, const chair::Tracks&, const chair::Permit&, State&, bool& mapped);
     Why go(uint64_t now, const State&, const chair::Permit&, const chair::Tracks&, const Modes*, double wish, chair::Plan&, bool& laned, Bounds&);
     Why park(const State&, const chair::Permit&, chair::Plan&, bool& laned, Bounds&);
+    Why out_again(const State&);
     Why back(const State&, double length, double wish, chair::Plan&, bool& laned, Bounds&);
     Why legs(const State&, chair::Plan&, bool& laned, Bounds&, bool& done);
     bool moved(const State& s) const { return std::hypot(s.p.x - turn.start().x, s.p.y - turn.start().y) > 0.05 || std::abs(chair::wrap(s.p.heading - turn.start().heading)) > 0.05; }
@@ -191,13 +189,24 @@ Why Planner::Inside::legs(const State& s, chair::Plan& out, bool& laned, Bounds&
     return Why::arrived;
 }
 
+// From here there is no way into the place. From half way in that says nothing of the place: out again the way it came, and once more from there. Outside, or
+// after kOuts of those, it is the answer.
+Why Planner::Inside::out_again(const State& s) {
+    if (outs >= kOuts || n_been < 2 || std::hypot(been[0].x - s.p.x, been[0].y - s.p.y) < 0.15) return Why::no_room;
+    ++outs; outward = true; leg = from = tricks = searches = 0;
+    been[n_been - 1] = s.p;
+    turn.back(been.data(), n_been);
+    n_been = 0;
+    return Why::searching;
+}
+
 Why Planner::Inside::park(const State& s, const chair::Permit& permit, chair::Plan& out, bool& laned, Bounds& most) {
     if (!permit.has_goal || !finite(permit.goal)) return Why::no_goal;
     if (permit.leg > uint32_t(kCorrections)) return Why::no_room;
     const chair::Pose2& g = permit.goal;
     if (!parks || park_leg != permit.leg || std::hypot(g.x - park_goal.x, g.y - park_goal.y) > 0.01 || std::abs(chair::wrap(g.heading - park_goal.heading)) > 0.01) {
-        if (std::hypot(g.x - park_goal.x, g.y - park_goal.y) > 0.01 || park_leg != permit.leg) { n_been = 0; went_back = false; }              // the same place once more: the way it came still holds
-        parks = true; park_goal = g; park_leg = permit.leg; leg = from = 0; tricks = searches = 0;
+        if (std::hypot(g.x - park_goal.x, g.y - park_goal.y) > 0.01 || park_leg != permit.leg) { n_been = 0; outs = 0; }              // the same place once more: the way it came still holds
+        parks = true; park_goal = g; park_leg = permit.leg; leg = from = 0; tricks = searches = 0; outward = false;
         turn.forget();
     }
     const double dx = g.x - s.p.x, dy = g.y - s.p.y;
@@ -207,7 +216,7 @@ Why Planner::Inside::park(const State& s, const chair::Permit& permit, chair::Pl
         if (std::abs(s.v) > 0.02 || std::abs(s.w) > 0.05) return Why::speed;                               // it looks from where it stands
         // Stopped on its way (a brake, somebody) it looks again from there. Only what leads nowhere twice and again from one place counts as no way.
         if (std::hypot(trick_at.x - s.p.x, trick_at.y - s.p.y) > 0.1 || std::abs(chair::wrap(trick_at.heading - s.p.heading)) > 0.1) { tricks = 0; trick_at = s.p; }
-        if (tricks >= kTricks || searches >= kSearches) return Why::no_room;
+        if (tricks >= kTricks || searches >= kSearches) return out_again(s);
         ++tricks; ++searches; leg = from = 0;
         turn.into(room, s.p, g, permit.leg > 0);
     }
@@ -216,17 +225,13 @@ Why Planner::Inside::park(const State& s, const chair::Permit& permit, chair::Pl
         if (moved(s)) { turn.forget(); --tricks; --searches; } else turn.go_on(room, kLooks);               // pushed: the search was for another place
         return Why::searching;
     }
-    if (turn.state() == Manoeuvre::State::failed && !went_back && n_been > 1 && std::hypot(been[0].x - s.p.x, been[0].y - s.p.y) > 0.15) {
-        went_back = true; leg = from = 0; tricks = 0;           // from half way in there is none: out again the way it came, and once more from there
-        been[n_been - 1] = s.p;
-        turn.back(been.data(), n_been);
-        n_been = 0;
-        return Why::searching;
-    }
-    if (turn.state() == Manoeuvre::State::failed) return Why::no_room;                                     // the place, or every way to it, is too narrow
+    if (turn.state() == Manoeuvre::State::failed) return out_again(s);                                     // the place, or every way to it from here, is too narrow
     if (turn.state() != Manoeuvre::State::found) return Why::no_way;
     bool done;
-    return legs(s, out, laned, most, done);
+    const Why why = legs(s, out, laned, most, done);
+    if (!outward || (!done && turn.state() == Manoeuvre::State::found)) return why;
+    outward = false; turn.forget();             // it is out again, or something is in that way too: not there, but ready to look once more
+    return Why::searching;
 }
 
 // The line to the goal, for the outline's middle. base_link shall come to the goal, so the line goes on there as far as the middle is ahead of it, in its own
@@ -285,7 +290,7 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
     }
     const bool turns = turn.state() == Manoeuvre::State::found;
     // ahead in its last piece: the line again as soon as that leads on from here
-    const bool last = turns && leg + 1 == turn.legs() && turn.leg(leg).dir > 0 && s.v > 0.05;
+    const bool last = turns && searches < 2 && leg + 1 == turn.legs() && turn.leg(leg).dir > 0 && s.v > 0.05;       // stuck once more at one place: then to its end
     if (turns && !last) {
         bool done;
         const Why why = legs(s, out, laned, most, done);
@@ -405,9 +410,13 @@ Why Planner::Inside::go(uint64_t now, const State& s, const chair::Permit& permi
         if (turn.to(room, s.p, goal.x, goal.y)) { trace.manoeuvres = true; return Why::searching; }
     }
     last_line.n = 0;                            // what was the last piece leads nowhere: look anew
-    if (lined && permit.command != Command::yield && seconds(now, stuck_ns) > kStuck && turn.state() != Manoeuvre::State::failed) {
-        if (std::hypot(trick_at.x - s.p.x, trick_at.y - s.p.y) > 1.0) tricks = 0;
-        if (tricks < kTricks) { ++tricks; trick_at = s.p; stuck_ns = 0; trick_goal = goal; turn.along(room, s.p, line.p, line.n); trace.manoeuvres = true; }
+    if (lined && permit.command != Command::yield && seconds(now, stuck_ns) > kStuck) {
+        // Each manoeuvre may bring it a little farther round a corner: only what leads nowhere counts. After kTricks of those, or many at one place, it pauses;
+        // not for good, for what stood in its way may be gone.
+        if (std::hypot(trick_at.x - s.p.x, trick_at.y - s.p.y) > 0.1 || std::abs(chair::wrap(trick_at.heading - s.p.heading)) > 0.15) { tricks = 0; trick_at = s.p; }
+        if (std::hypot(place_at.x - s.p.x, place_at.y - s.p.y) > 1.5) { searches = 0; place_at = s.p; }
+        if ((tricks >= kTricks || searches >= kSearches) && seconds(now, stuck_ns) > kPause) tricks = searches = 0;
+        if (tricks < kTricks && searches < kSearches) { ++tricks; ++searches; stuck_ns = 0; trick_goal = goal; turn.along(room, s.p, line.p, line.n); trace.manoeuvres = true; }
     }
     return Why::no_way;
 }
@@ -444,11 +453,10 @@ void Planner::step(uint64_t now, const chair::PoseAt& pose, const chair::MapView
     }
     const auto spent = [&] { return 1e-6 * double(in.watch() - began); };
     in.trace.guess_ms = float(spent());
-    const double deadline = 1e3 * num::solve_time_max;
     if (why == Why::none && out.n_way && laned) {
-        if (in.set.solve && in.solver.ready() && spent() < 0.8 * deadline) {
+        if (in.set.solve && in.solver.ready()) {
             const uint64_t t = in.watch();
-            const auto r = in.solver.improve(s, in.lane.dir, most, in.room, in.who.data(), in.n_who, began + uint64_t(0.95e6 * deadline), out);
+            const auto r = in.solver.improve(s, in.lane.dir, most, in.room, in.who.data(), in.n_who, out);
             in.trace.solved = r == Solver::Result::good;
             in.trace.solver_status = in.solver.status(); in.trace.iterations = in.solver.iterations();
             in.trace.solver_ms = float(1e-6 * double(in.watch() - t));
@@ -461,8 +469,12 @@ void Planner::step(uint64_t now, const chair::PoseAt& pose, const chair::MapView
         if (why == Why::none) why = Why::no_way;
     }
     out.solve_ms = float(spent());
-    if (out.solve_ms > deadline) { out.n_way = 0; out.result = chair::PlanResult::late; why = Why::late; }
     in.trace.why = why;
+}
+
+void Planner::too_late(chair::Plan& out) {
+    out.n_way = 0; out.result = chair::PlanResult::late;
+    in_->trace.why = Why::late;
 }
 
 }  // namespace planner

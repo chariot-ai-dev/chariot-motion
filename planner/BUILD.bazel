@@ -74,3 +74,12 @@ cc_binary(
     copts = ["-std=c++17", "-O2"],
     deps = [":planner", ":world"],
 )
+
+# how long one step takes, by what it has to do: timing [scenes of each kind] [seed]
+cc_binary(
+    name = "timing",
+    testonly = True,
+    srcs = ["test/timing.cc"],
+    copts = ["-std=c++17", "-O2"],
+    deps = [":planner", ":world"],
+)

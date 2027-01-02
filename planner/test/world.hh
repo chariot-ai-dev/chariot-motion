@@ -33,6 +33,7 @@ struct World {
     std::vector<uint8_t> cls, use, age;
     double least_person = 1e9, least_thing = 1e9, least_edge = 1e9, fastest = 0;                 // of the real places, while it moves
     int goods = 0, stops = 0;
+    bool late = false;                          // the next step takes too long
 
     World() {
         pose.epoch = 7; permit.command = chair::Command::go; permit.v_max = 1.5f; permit.generation = 1; permit.valid_ms = 500; permit.room = 0.3f;
@@ -84,6 +85,7 @@ struct World {
     void step(planner::Planner& p) {
         look();
         p.step(now, pose, map, tracks, permit, plan);
+        if (late) p.too_late(plan);
         drive(p);
     }
     void drive(planner::Planner&) {

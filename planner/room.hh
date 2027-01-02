@@ -37,8 +37,10 @@ public:
     // the true shape (the outline and the circles the casters' wheels can swing in) with park_room and
     // kMore more, never wider than the driving box.
     // The last check before the wheels refuses what comes into the box, or while parking into the shape: a way that does is none.
-    struct Least { double edge, thing; bool clear = true, slim = true; };
-    static constexpr double kMore = chair::num::plan_spare;
+    // still_*: the same with kStill in place of kMore. A way is looked for with all of the spare, and driven as long as some of it is left: the chair does
+    // not follow to the centimetre, and what it is off must not end a way that the last check lets pass.
+    struct Least { double edge, thing; bool clear = true, slim = true, still_clear = true, still_slim = true; };
+    static constexpr double kMore = chair::num::plan_spare, kStill = kMore / 3;
     Least at(double x, double y) const;         // strict, of a point in odom
     Least hull(const chair::Pose2&) const;      // strict, of the whole outline
     // the strict room of a point and the direction in which it grows, odom: for the solver's half-planes

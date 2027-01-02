@@ -13,12 +13,12 @@ constexpr double kNotNearer = 0.01;             // m: who stands too near alread
 double clip(double a, double lo, double hi) { return std::min(hi, std::max(lo, a)); }
 
 constexpr double kLooked = 6.0;                  // m ahead in which each place is asked whether it can stop from there
-struct Need { double edge, thing; bool clear, parks; bool met(const Room::Least& r, double by = 0) const { return r.edge >= edge - by && r.thing >= thing - by && ((parks ? r.slim : r.clear) || !clear); } };
+struct Need { double edge, thing; bool clear, parks; bool met(const Room::Least& r, double by = 0) const { return r.edge >= edge - by && r.thing >= thing - by && ((parks ? r.still_slim : r.still_clear) || !clear); } };
 // What must be left after s m: the driving box clear, or the true shape while parking, and the table's least to an edge. Who begins with something
 // in it comes no nearer, and has as long as the outline needs to leave it.
 Need need(const Room::Least& begin, double s, bool parks) {
     const double back = 0.3 * std::max(0.0, s - 0.5) - kNotNearer;
-    return {std::min(num::road_stop, begin.edge + back), std::min(kAtThing, begin.thing + back), (parks ? begin.slim : begin.clear) || s > 0.6, parks};
+    return {std::min(num::road_stop, begin.edge + back), std::min(kAtThing, begin.thing + back), (parks ? begin.still_slim : begin.still_clear) || s > 0.6, parks};
 }
 double by_room(const Room::Least& r, double most, bool manoeuvre) {
     if (r.edge < num::road_creep || r.thing < num::thing_creep) return std::min(most, num::speed_creep);

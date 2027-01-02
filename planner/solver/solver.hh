@@ -12,11 +12,12 @@ namespace planner {
 class Solver {
 public:
     enum class Result : uint8_t { none, good, late, failed, refused };          // refused: solved, but it does not hold what was asked
-    explicit Solver(uint64_t (*watch)());
+    Solver();
     ~Solver();
     bool ready() const;
-    // plan.way: the candidate in, and on `good` the better way out; else it is untouched. until: on the watch, no result after it
-    Result improve(const State&, int dir, const Bounds&, const Room&, const Passer*, int passers, uint64_t until, chair::Plan& plan);
+    // plan.way: the candidate in, and on `good` the better way out; else it is untouched. late: it took more
+    // evaluations than are allowed: counted, not timed
+    Result improve(const State&, int dir, const Bounds&, const Room&, const Passer*, int passers, chair::Plan& plan);
     int iterations() const;
     int status() const;
 
